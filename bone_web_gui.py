@@ -546,7 +546,11 @@ if img_gray is not None:
         r_roi = femur_rois.get("Right", {})
         if r_roi.get("present"):
             st.image(cv2.cvtColor(r_roi["overlay_bgr"], cv2.COLOR_BGR2RGB), use_container_width=True)
-            st.caption(f"**Bounding Box:** {r_roi['bbox']} | **Dimensions:** {r_roi['width_px']} × {r_roi['height_px']} px | **Femur Area:** {r_roi['femur_area']:,} px")
+            r_sp = r_roi.get('pixel_spacing_mm', 0.175)
+            r_w_mm = r_roi['width_px'] * r_sp
+            r_h_mm = r_roi['height_px'] * r_sp
+            r_area_cm2 = r_roi['femur_area'] * (r_sp / 10.0) ** 2
+            st.caption(f"**Physical Field:** {r_w_mm:.1f} × {r_h_mm:.1f} mm ({r_w_mm/10:.1f} × {r_h_mm/10:.1f} cm) | **Anatomical Area:** {r_area_cm2:.1f} cm² | **Scale:** {r_sp:.3f} mm/px")
         else:
             st.info("Right proximal femur not identified in field of view.")
 
@@ -555,7 +559,11 @@ if img_gray is not None:
         l_roi = femur_rois.get("Left", {})
         if l_roi.get("present"):
             st.image(cv2.cvtColor(l_roi["overlay_bgr"], cv2.COLOR_BGR2RGB), use_container_width=True)
-            st.caption(f"**Bounding Box:** {l_roi['bbox']} | **Dimensions:** {l_roi['width_px']} × {l_roi['height_px']} px | **Femur Area:** {l_roi['femur_area']:,} px")
+            l_sp = l_roi.get('pixel_spacing_mm', 0.175)
+            l_w_mm = l_roi['width_px'] * l_sp
+            l_h_mm = l_roi['height_px'] * l_sp
+            l_area_cm2 = l_roi['femur_area'] * (l_sp / 10.0) ** 2
+            st.caption(f"**Physical Field:** {l_w_mm:.1f} × {l_h_mm:.1f} mm ({l_w_mm/10:.1f} × {l_h_mm/10:.1f} cm) | **Anatomical Area:** {l_area_cm2:.1f} cm² | **Scale:** {l_sp:.3f} mm/px")
         else:
             st.info("Left proximal femur not identified in field of view.")
 
@@ -602,7 +610,7 @@ if img_gray is not None:
                     st.caption(f"**Classification:** {r_roi.get('nsa_status', 'N/A')}")
                 with m_c2:
                     st.metric("Minimal Neck Width", format_dim(r_roi.get("neck_width_mm"), unit_display))
-                    st.caption(f"Isthmus ({r_roi.get('neck_width_px', 0):.0f} px)")
+                    st.caption(f"Isthmus ({format_dim(r_roi.get('neck_width_mm'), unit_display)})")
                 with m_c3:
                     st.metric("Femoral Head Ø", format_dim(r_roi.get("head_diameter_mm"), unit_display))
                     st.caption(f"Radius: {format_dim(r_roi.get('head_radius_mm'), unit_display)} | CWR: {r_roi.get('cortical_ratio', 0.82):.2f}")
@@ -633,7 +641,7 @@ if img_gray is not None:
                     st.caption(f"**Classification:** {l_roi.get('nsa_status', 'N/A')}")
                 with m_c2:
                     st.metric("Minimal Neck Width", format_dim(l_roi.get("neck_width_mm"), unit_display))
-                    st.caption(f"Isthmus ({l_roi.get('neck_width_px', 0):.0f} px)")
+                    st.caption(f"Isthmus ({format_dim(l_roi.get('neck_width_mm'), unit_display)})")
                 with m_c3:
                     st.metric("Femoral Head Ø", format_dim(l_roi.get("head_diameter_mm"), unit_display))
                     st.caption(f"Radius: {format_dim(l_roi.get('head_radius_mm'), unit_display)} | CWR: {l_roi.get('cortical_ratio', 0.82):.2f}")
@@ -734,6 +742,7 @@ if img_gray is not None:
                 model_name="Radiology AI CAD Workstation",
                 qa_results=qa_results,
                 femur_rois=femur_rois,
+                pixel_spacing_mm=pixel_spacing,
             )
             with open(tmp_pdf, "rb") as f_pdf:
                 st.download_button(
