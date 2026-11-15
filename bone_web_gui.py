@@ -69,48 +69,199 @@ st.set_page_config(
     initial_sidebar_state="expanded"
 )
 
-# Custom Enterprise PACS Theme Styling
-st.markdown("""
-<style>
-    /* Dark PACS medical aesthetic */
-    .stApp {
-        background-color: #0B0F19;
-        color: #E2E8F0;
-    }
-    .pacs-header {
-        font-family: 'Segoe UI', -apple-system, sans-serif;
-        font-size: 1.85rem;
-        font-weight: 700;
-        color: #38BDF8;
-        letter-spacing: -0.5px;
-        margin-bottom: 0.1rem;
-    }
-    .pacs-subtitle {
-        font-size: 0.95rem;
-        color: #94A3B8;
-        margin-bottom: 1.2rem;
-    }
-    .metric-container {
-        background: #1E293B;
-        border: 1px solid #334155;
-        border-radius: 8px;
-        padding: 12px 16px;
-    }
-    .stButton>button {
-        background: linear-gradient(135deg, #0284C7 0%, #0369A1 100%);
-        color: white;
-        border: none;
-        border-radius: 6px;
-        font-weight: 600;
-        padding: 0.5rem 1.2rem;
-        transition: all 0.2s;
-    }
-    .stButton>button:hover {
-        background: linear-gradient(135deg, #0369A1 0%, #075985 100%);
-        box-shadow: 0 4px 12px rgba(2, 132, 199, 0.3);
-    }
-</style>
-""", unsafe_allow_html=True)
+# Custom Enterprise Theme Engine
+def get_theme_css(theme_mode: str) -> str:
+    if theme_mode == "☀️ Clinical Light":
+        return """
+        <style>
+            .stApp {
+                background-color: #F8FAFC !important;
+                color: #0F172A !important;
+            }
+            header[data-testid="stHeader"] {
+                background-color: #F8FAFC !important;
+            }
+            [data-testid="stSidebar"] {
+                background-color: #F1F5F9 !important;
+                border-right: 1px solid #CBD5E1 !important;
+            }
+            [data-testid="stSidebar"] * {
+                color: #0F172A !important;
+            }
+            [data-testid="stSidebar"] [data-testid="stCaptionContainer"] * {
+                color: #475569 !important;
+            }
+            .pacs-header {
+                font-family: 'Segoe UI', -apple-system, sans-serif;
+                font-size: 1.85rem;
+                font-weight: 700;
+                color: #0284C7 !important;
+                letter-spacing: -0.5px;
+                margin-bottom: 0.1rem;
+            }
+            .pacs-subtitle {
+                font-size: 0.95rem;
+                color: #475569 !important;
+                margin-bottom: 1.2rem;
+            }
+            /* High-contrast Light Mode Metric Scorecards */
+            [data-testid="stMetric"] {
+                background-color: #FFFFFF !important;
+                border: 1px solid #CBD5E1 !important;
+                border-radius: 8px !important;
+                padding: 12px 16px !important;
+                box-shadow: 0 1px 3px rgba(0,0,0,0.06) !important;
+            }
+            [data-testid="stMetricLabel"] * {
+                color: #475569 !important;
+                font-weight: 600 !important;
+                font-size: 0.85rem !important;
+            }
+            [data-testid="stMetricValue"] * {
+                color: #0F172A !important;
+                font-weight: 700 !important;
+                font-size: 1.5rem !important;
+            }
+            [data-testid="stMetricDelta"] * {
+                font-size: 0.78rem !important;
+            }
+            /* Buttons */
+            .stButton>button {
+                background: linear-gradient(135deg, #0284C7 0%, #0369A1 100%) !important;
+                color: #FFFFFF !important;
+                border: none !important;
+                border-radius: 6px !important;
+                font-weight: 600 !important;
+                padding: 0.5rem 1.2rem !important;
+                box-shadow: 0 2px 4px rgba(2, 132, 199, 0.2) !important;
+            }
+            .stButton>button:hover {
+                background: linear-gradient(135deg, #0369A1 0%, #075985 100%) !important;
+                box-shadow: 0 4px 10px rgba(2, 132, 199, 0.3) !important;
+            }
+            /* Expanders and cards */
+            div[data-testid="stExpander"] {
+                background-color: #FFFFFF !important;
+                border: 1px solid #CBD5E1 !important;
+                border-radius: 8px !important;
+                box-shadow: 0 1px 2px rgba(0,0,0,0.04) !important;
+            }
+            /* Dataframe styling */
+            [data-testid="stDataFrame"] {
+                border: 1px solid #CBD5E1 !important;
+                border-radius: 6px !important;
+            }
+            /* Captions and subtext */
+            [data-testid="stCaptionContainer"] * {
+                color: #475569 !important;
+            }
+            /* File uploader in light mode */
+            [data-testid="stFileUploadDropzone"] {
+                background-color: #FFFFFF !important;
+                border: 2px dashed #94A3B8 !important;
+                border-radius: 8px !important;
+            }
+            [data-testid="stFileUploadDropzone"] * {
+                color: #0F172A !important;
+            }
+            hr {
+                border-color: #E2E8F0 !important;
+            }
+        </style>
+        """
+    elif theme_mode == "🌙 Dark PACS Workstation":
+        return """
+        <style>
+            .stApp {
+                background-color: #0B0F19 !important;
+                color: #E2E8F0 !important;
+            }
+            header[data-testid="stHeader"] {
+                background-color: #0B0F19 !important;
+            }
+            [data-testid="stSidebar"] {
+                background-color: #0F172A !important;
+                border-right: 1px solid #1E293B !important;
+            }
+            .pacs-header {
+                font-family: 'Segoe UI', -apple-system, sans-serif;
+                font-size: 1.85rem;
+                font-weight: 700;
+                color: #38BDF8 !important;
+                letter-spacing: -0.5px;
+                margin-bottom: 0.1rem;
+            }
+            .pacs-subtitle {
+                font-size: 0.95rem;
+                color: #94A3B8 !important;
+                margin-bottom: 1.2rem;
+            }
+            [data-testid="stMetric"] {
+                background-color: #1E293B !important;
+                border: 1px solid #334155 !important;
+                border-radius: 8px !important;
+                padding: 12px 16px !important;
+            }
+            [data-testid="stMetricLabel"] * {
+                color: #94A3B8 !important;
+                font-weight: 600 !important;
+            }
+            [data-testid="stMetricValue"] * {
+                color: #F8FAFC !important;
+                font-weight: 700 !important;
+            }
+            .stButton>button {
+                background: linear-gradient(135deg, #0284C7 0%, #0369A1 100%) !important;
+                color: white !important;
+                border: none !important;
+                border-radius: 6px !important;
+                font-weight: 600 !important;
+                padding: 0.5rem 1.2rem !important;
+            }
+            .stButton>button:hover {
+                background: linear-gradient(135deg, #0369A1 0%, #075985 100%) !important;
+                box-shadow: 0 4px 12px rgba(2, 132, 199, 0.3) !important;
+            }
+            div[data-testid="stExpander"] {
+                background-color: #1E293B !important;
+                border: 1px solid #334155 !important;
+                border-radius: 8px !important;
+            }
+            hr {
+                border-color: #334155 !important;
+            }
+        </style>
+        """
+    else: # Auto System
+        return """
+        <style>
+            @media (prefers-color-scheme: light) {
+                .stApp { background-color: #F8FAFC !important; color: #0F172A !important; }
+                header[data-testid="stHeader"] { background-color: #F8FAFC !important; }
+                [data-testid="stSidebar"] { background-color: #F1F5F9 !important; border-right: 1px solid #CBD5E1 !important; }
+                [data-testid="stSidebar"] * { color: #0F172A !important; }
+                .pacs-header { color: #0284C7 !important; }
+                .pacs-subtitle { color: #475569 !important; }
+                [data-testid="stMetric"] { background-color: #FFFFFF !important; border: 1px solid #CBD5E1 !important; border-radius: 8px !important; }
+                [data-testid="stMetricLabel"] * { color: #475569 !important; }
+                [data-testid="stMetricValue"] * { color: #0F172A !important; }
+                div[data-testid="stExpander"] { background-color: #FFFFFF !important; border: 1px solid #CBD5E1 !important; }
+                hr { border-color: #E2E8F0 !important; }
+            }
+            @media (prefers-color-scheme: dark) {
+                .stApp { background-color: #0B0F19 !important; color: #E2E8F0 !important; }
+                header[data-testid="stHeader"] { background-color: #0B0F19 !important; }
+                [data-testid="stSidebar"] { background-color: #0F172A !important; border-right: 1px solid #1E293B !important; }
+                .pacs-header { color: #38BDF8 !important; }
+                .pacs-subtitle { color: #94A3B8 !important; }
+                [data-testid="stMetric"] { background-color: #1E293B !important; border: 1px solid #334155 !important; border-radius: 8px !important; }
+                [data-testid="stMetricLabel"] * { color: #94A3B8 !important; }
+                [data-testid="stMetricValue"] * { color: #F8FAFC !important; }
+                div[data-testid="stExpander"] { background-color: #1E293B !important; border: 1px solid #334155 !important; }
+                hr { border-color: #334155 !important; }
+            }
+        </style>
+        """
 
 
 @st.cache_resource
@@ -165,8 +316,20 @@ bin_model, pelvis_model, device = load_models()
 with st.sidebar:
     st.markdown("### 🩻 Diagnostic Suite")
     st.caption("Automated Pelvic & Femur CAD System")
+    
+    st.markdown("#### 🎨 Interface Theme")
+    theme_choice = st.radio(
+        "Select Viewing Palette:",
+        ["☀️ Clinical Light", "🌙 Dark PACS Workstation", "🌓 Auto (System)"],
+        index=0,
+        help="Switch between high-contrast Clinical Light mode and dark medical PACS workstation viewing."
+    )
     st.divider()
 
+# Apply Dynamic Responsive Theme
+st.markdown(get_theme_css(theme_choice), unsafe_allow_html=True)
+
+with st.sidebar:
     st.markdown("#### 🔬 Visualization Mode")
     vis_mode = st.radio(
         "Display Format:",
