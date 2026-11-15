@@ -34,6 +34,7 @@ from medical_engine import (
     extract_proximal_femur_rois,
     evaluate_ai_qa_supervisor,
     compute_segmentation_metrics,
+    regularize_anatomical_mask,
 )
 
 try:
@@ -275,6 +276,9 @@ if img_gray is not None:
                     out_p = pelvis_model(t_in)
                 pred_p = out_p.argmax(dim=1)[0].cpu().numpy()
             multi_mask = cv2.resize(pred_p.astype(np.uint8), (w, h), interpolation=cv2.INTER_NEAREST)
+
+        # Apply Anatomical Prior Regularization (Sacrum gas-pocket closure & cavity smoothing)
+        multi_mask = regularize_anatomical_mask(multi_mask)
 
         # 2. Derive true anatomical bone mask EXCLUDING the Pelvic Brim aperture (class 13)
         bone_mask = np.zeros((h, w), dtype=np.uint8)

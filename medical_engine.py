@@ -95,14 +95,17 @@ def refine_mask_with_edges(prob_map: np.ndarray, orig_gray: np.ndarray, threshol
     # Final crisp boundary selection
     binary = (smoothed_prob >= threshold).astype(np.uint8) * 255
 
-    # Morphological closing of tiny gaps, preserving all internal anatomical holes
-    k_close = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
+    # Morphological closing of tiny gaps, scaled dynamically to image resolution
+    k_close_sz = max(7, int(min(h, w) * 0.008))
+    if k_close_sz % 2 == 0:
+        k_close_sz += 1
+    k_close = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k_close_sz, k_close_sz))
     closed = cv2.morphologyEx(binary, cv2.MORPH_CLOSE, k_close)
 
     # Filter out tiny isolated noise specks while strictly preserving internal anatomical cavities
     num_labels, labels, stats, _ = cv2.connectedComponentsWithStats(closed, connectivity=8)
     clean_mask = np.zeros((h, w), dtype=np.uint8)
-    min_area = int(h * w * 0.0003)
+    min_area = int(h * w * 0.0004)
     for i in range(1, num_labels):
         if stats[i, cv2.CC_STAT_AREA] >= min_area:
             clean_mask[labels == i] = 255
@@ -110,6 +113,72 @@ def refine_mask_with_edges(prob_map: np.ndarray, orig_gray: np.ndarray, threshol
     k_smooth = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3, 3))
     clean_mask = cv2.morphologyEx(clean_mask, cv2.MORPH_CLOSE, k_smooth)
     return clean_mask
+
+
+def regularize_anatomical_mask(multi_mask: np.ndarray) -> np.ndarray:
+    """
+    Anatomical Prior Regularization:
+    1. Sacrum-Coccyx (class 16): Bridges bowel-gas radiolucency pockets, fills internal voids,
+       removes disconnected floating fragments in the pelvic inlet, and smooths the inferior apex.
+    2. Other pelvic structures: Cleans micro-specks while strictly preserving the pelvic inlet
+       and obturator foramina.
+    """
+    h, w = multi_mask.shape[:2]
+    cleaned = multi_mask.copy()
+
+    # 1. Sacrum-Coccyx (class 16)
+    sacrum = (multi_mask == 16).astype(np.uint8)
+    if np.any(sacrum):
+        # Keep primary sacral body & significant upper segments
+        n_comp, comp_lbl, comp_stats, _ = cv2.connectedComponentsWithStats(sacrum, connectivity=8)
+        if n_comp > 1:
+            areas = comp_stats[1:, cv2.CC_STAT_AREA]
+            max_area = areas.max()
+            keep_mask = np.zeros_like(sacrum)
+            for i in range(1, n_comp):
+                # Keep main component and large connected portions
+                if comp_stats[i, cv2.CC_STAT_AREA] >= max_area * 0.12:
+                    keep_mask[comp_lbl == i] = 1
+            sacrum = keep_mask
+
+        # Fill internal bowel gas holes (rectal and sigmoid gas pockets)
+        cnts, hier = cv2.findContours(sacrum, cv2.RETR_CCOMP, cv2.CHAIN_APPROX_SIMPLE)
+        filled = np.zeros_like(sacrum)
+        if hier is not None:
+            for cnt, h_info in zip(cnts, hier[0]):
+                if h_info[3] == -1:  # external contour
+                    cv2.drawContours(filled, [cnt], -1, 1, -1)
+
+        # Smooth anatomical closure scaled to radiograph resolution
+        k_sz = max(13, int(min(h, w) * 0.016))
+        if k_sz % 2 == 0:
+            k_sz += 1
+        k = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k_sz, k_sz))
+        filled = cv2.morphologyEx(filled, cv2.MORPH_CLOSE, k)
+
+        # Gentle Gaussian boundary contour smoothing
+        blurred = cv2.GaussianBlur(filled.astype(np.float32), (9, 9), 2.5)
+        filled = (blurred >= 0.5).astype(np.uint8)
+
+        # Protect adjacent ilium and femur borders
+        protect_mask = np.isin(multi_mask, [1, 2, 3, 4, 7, 8])
+        cleaned[multi_mask == 16] = 0
+        cleaned[(filled == 1) & (~protect_mask)] = 16
+
+    # 2. General cleanup for other bones: remove micro-specks while preserving cavities
+    min_speck = int(h * w * 0.00015)
+    for c in range(1, 19):
+        if c in [13, 16]:
+            continue
+        b_bin = (cleaned == c).astype(np.uint8)
+        if not np.any(b_bin):
+            continue
+        n_c, c_lbl, c_st, _ = cv2.connectedComponentsWithStats(b_bin, connectivity=8)
+        for i in range(1, n_c):
+            if c_st[i, cv2.CC_STAT_AREA] < min_speck:
+                cleaned[c_lbl == i] = 0
+
+    return cleaned
 
 
 @torch.no_grad()
