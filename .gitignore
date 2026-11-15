@@ -1,0 +1,42 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+
+# Virtual Environment
+venv/
+env/
+ENV/
+
+# Datasets
+data/
+*/data/
+
+# Model Checkpoints (large binary weights)
+*.pt
+*.pth
+*.bin
+*.onnx
+checkpoints/
+*/checkpoints/
+
+# Generated Outputs & Test Runs
+outputs/
+*/outputs/
+complete_bone_highlights/
+outputs_clean_triptych/
+preview_masks/
+*.tmp
+*.log
+user_test_*.jpg
+user_test_*.png
+test_*.png
+test_*.jpg
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

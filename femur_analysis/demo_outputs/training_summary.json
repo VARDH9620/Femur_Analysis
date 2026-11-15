@@ -1,0 +1,5 @@
+{
+  "best_val_dice": 0.6480977535247803,
+  "best_checkpoint": "outputs/checkpoints/best_model.pt",
+  "epochs_run": 40
+}

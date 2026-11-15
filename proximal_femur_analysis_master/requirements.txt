@@ -1,0 +1,46 @@
+# Proximal Femur Analysis (master) - Python dependencies
+# Tested with Python 3.10 / 3.12 on Linux.
+#
+# The project has two interchangeable backends:
+#   * Deep-learning backbone  (train.py / infer.py / measure.py --checkpoint)
+#       requires: torch, monai, pydicom
+#   * Classical OpenCV pipeline (run_demo.py / app.py / classical/)
+#       requires only the OpenCV / scikit-image stack below.
+#
+# Install torch separately with the right index URL for your platform, e.g.:
+#   pip install torch --index-url https://download.pytorch.org/whl/cpu
+# (or cu121 for CUDA 12.1).
+
+# ---- Core numeric / scientific stack (both backbones) ----------------------
+numpy>=1.24
+scipy>=1.10
+scikit-image>=0.21
+scikit-learn>=1.3
+
+# ---- Deep-learning backbone (optional - needed by train/infer/measure) ----
+# torch          # install per the comment above
+# monai>=1.3
+
+# ---- Medical imaging calibration (optional - DICOM pixel spacing) ----------
+# pydicom>=2.4
+
+# ---- Computer vision (both backbones) ---------------------------------------
+opencv-python>=4.8
+Pillow>=10.0
+
+# ---- Data / config / plotting ---------------------------------------------
+pandas>=2.0
+PyYAML>=6.0
+matplotlib>=3.7
+tqdm>=4.65
+
+# ---- Research report export (classical pipeline Module 6) ------------------
+reportlab>=4.0
+
+# ---- Optional classical trained-model backends -----------------------------
+# segmentation-models-pytorch   # classical U-Net (Module 3) trained backend
+# ultralytics                   # YOLO localisation (Module 2) trained backend
+# streamlit>=1.30               # interactive dashboard: streamlit run app.py
+
+# ---- Testing ---------------------------------------------------------------
+pytest>=7.4

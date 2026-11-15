@@ -1,0 +1,794 @@
+[
+  {
+    "image": "data/raw/phantom_000.png",
+    "image_id": "phantom_000",
+    "mm_per_pixel": 0.143,
+    "calibration_source": "user",
+    "sides": {
+      "Right": {
+        "center_x_px": 258.95509471275255,
+        "center_y_px": 322.39860735714836,
+        "radius_px": 36.2253695386284,
+        "diameter_px": 72.4507390772568,
+        "area_px2": 4781.0,
+        "perimeter_px": 256.45079123973846,
+        "equivalent_diameter_px": 78.02152435949206,
+        "circularity": 0.913525176758577,
+        "rms_residual_px": 7.218510037162382,
+        "n_contour_points": 116,
+        "fit_method": "taubin",
+        "radius_mm": 5.180227844023861,
+        "diameter_mm": 10.360455688047722,
+        "area_mm2": 97.76666899999998,
+        "perimeter_mm": 36.6724631472826,
+        "mm_per_pixel": 0.143,
+        "calibration_source": "user",
+        "circularity_warning": false,
+        "notes": [
+          "Excluded neck arc fraction=0.25 (30/116 pts)"
+        ],
+        "side": "Right",
+        "gt_head_center": [
+          259.0,
+          335.0
+        ],
+        "gt_head_radius_px": 39.17438701910914
+      },
+      "Left": {
+        "center_x_px": 777.2121214213507,
+        "center_y_px": 330.7400662788137,
+        "radius_px": 37.89355744942132,
+        "diameter_px": 75.78711489884265,
+        "area_px2": 5066.0,
+        "perimeter_px": 265.27921879291534,
+        "equivalent_diameter_px": 80.31333347351693,
+        "circularity": 0.9046250082511177,
+        "rms_residual_px": 6.503366787161364,
+        "n_contour_points": 118,
+        "fit_method": "taubin",
+        "radius_mm": 5.418778715267249,
+        "diameter_mm": 10.837557430534497,
+        "area_mm2": 103.59463399999997,
+        "perimeter_mm": 37.93492828738689,
+        "mm_per_pixel": 0.143,
+        "calibration_source": "user",
+        "circularity_warning": false,
+        "notes": [
+          "Excluded neck arc fraction=0.25 (30/118 pts)"
+        ],
+        "side": "Left",
+        "gt_head_center": [
+          777.0,
+          342.0
+        ],
+        "gt_head_radius_px": 40.313893688959524
+      }
+    }
+  },
+  {
+    "image": "data/raw/phantom_001.png",
+    "image_id": "phantom_001",
+    "mm_per_pixel": 0.143,
+    "calibration_source": "user",
+    "sides": {
+      "Right": {
+        "center_x_px": 236.78480904076156,
+        "center_y_px": 296.12692300381474,
+        "radius_px": 39.29647359007462,
+        "diameter_px": 78.59294718014924,
+        "area_px2": 5536.0,
+        "perimeter_px": 275.7645010948181,
+        "equivalent_diameter_px": 83.95626313536032,
+        "circularity": 0.9148064694275695,
+        "rms_residual_px": 7.420488259760879,
+        "n_contour_points": 118,
+        "fit_method": "taubin",
+        "radius_mm": 5.61939572338067,
+        "diameter_mm": 11.23879144676134,
+        "area_mm2": 113.20566399999997,
+        "perimeter_mm": 39.43432365655899,
+        "mm_per_pixel": 0.143,
+        "calibration_source": "user",
+        "circularity_warning": false,
+        "notes": [
+          "Excluded neck arc fraction=0.25 (30/118 pts)"
+        ],
+        "side": "Right",
+        "gt_head_center": [
+          236.0,
+          309.0
+        ],
+        "gt_head_radius_px": 42.066145687909746
+      },
+      "Left": {
+        "center_x_px": 784.2353342857672,
+        "center_y_px": 334.69118220440464,
+        "radius_px": 44.03228938483297,
+        "diameter_px": 88.06457876966594,
+        "area_px2": 6928.0,
+        "perimeter_px": 308.73506212234497,
+        "equivalent_diameter_px": 93.92019785927417,
+        "circularity": 0.9133680913661076,
+        "rms_residual_px": 8.208161615267985,
+        "n_contour_points": 134,
+        "fit_method": "taubin",
+        "radius_mm": 6.296617382031115,
+        "diameter_mm": 12.59323476406223,
+        "area_mm2": 141.67067199999997,
+        "perimeter_mm": 44.149113883495325,
+        "mm_per_pixel": 0.143,
+        "calibration_source": "user",
+        "circularity_warning": false,
+        "notes": [
+          "Excluded neck arc fraction=0.25 (34/134 pts)"
+        ],
+        "side": "Left",
+        "gt_head_center": [
+          785.0,
+          349.0
+        ],
+        "gt_head_radius_px": 47.141034268246116
+      }
+    }
+  },
+  {
+    "image": "data/raw/phantom_002.png",
+    "image_id": "phantom_002",
+    "mm_per_pixel": 0.143,
+    "calibration_source": "user",
+    "sides": {
+      "Right": {
+        "center_x_px": 248.6750694516887,
+        "center_y_px": 311.30877446443066,
+        "radius_px": 38.461708450372385,
+        "diameter_px": 76.92341690074477,
+        "area_px2": 5329.0,
+        "perimeter_px": 270.10764479637146,
+        "equivalent_diameter_px": 82.37167919797243,
+        "circularity": 0.917871387732732,
+        "rms_residual_px": 7.2564238813564765,
+        "n_contour_points": 118,
+        "fit_method": "taubin",
+        "radius_mm": 5.50002430840325,
+        "diameter_mm": 11.0000486168065,
+        "area_mm2": 108.97272099999998,
+        "perimeter_mm": 38.62539320588112,
+        "mm_per_pixel": 0.143,
+        "calibration_source": "user",
+        "circularity_warning": false,
+        "notes": [
+          "Excluded neck arc fraction=0.25 (30/118 pts)"
+        ],
+        "side": "Right",
+        "gt_head_center": [
+          248.0,
+          324.0
+        ],
+        "gt_head_radius_px": 41.45421953440339
+      },
+      "Left": {
+        "center_x_px": 762.0039034166467,
+        "center_y_px": 337.7012505492441,
+        "radius_px": 37.33283575304214,
+        "diameter_px": 74.66567150608428,
+        "area_px2": 5003.0,
+        "perimeter_px": 262.1076455116272,
+        "equivalent_diameter_px": 79.81238902770684,
+        "circularity": 0.9151261981264946,
+        "rms_residual_px": 7.174486412528357,
+        "n_contour_points": 110,
+        "fit_method": "taubin",
+        "radius_mm": 5.338595512685026,
+        "diameter_mm": 10.677191025370051,
+        "area_mm2": 102.30634699999997,
+        "perimeter_mm": 37.48139330816269,
+        "mm_per_pixel": 0.143,
+        "calibration_source": "user",
+        "circularity_warning": false,
+        "notes": [
+          "Excluded neck arc fraction=0.25 (29/110 pts)"
+        ],
+        "side": "Left",
+        "gt_head_center": [
+          762.0,
+          350.0
+        ],
+        "gt_head_radius_px": 40.00840191307317
+      }
+    }
+  },
+  {
+    "image": "data/raw/phantom_003.png",
+    "image_id": "phantom_003",
+    "mm_per_pixel": 0.143,
+    "calibration_source": "user",
+    "sides": {
+      "Right": {
+        "center_x_px": 257.9228294525852,
+        "center_y_px": 299.49263751795274,
+        "radius_px": 41.95906886990549,
+        "diameter_px": 83.91813773981097,
+        "area_px2": 6368.0,
+        "perimeter_px": 295.07820975780487,
+        "equivalent_diameter_px": 90.04437473198153,
+        "circularity": 0.919048940873732,
+        "rms_residual_px": 8.33637812739396,
+        "n_contour_points": 116,
+        "fit_method": "taubin",
+        "radius_mm": 6.000146848396484,
+        "diameter_mm": 12.000293696792967,
+        "area_mm2": 130.21923199999998,
+        "perimeter_mm": 42.19618399536609,
+        "mm_per_pixel": 0.143,
+        "calibration_source": "user",
+        "circularity_warning": false,
+        "notes": [
+          "Excluded neck arc fraction=0.25 (30/116 pts)"
+        ],
+        "side": "Right",
+        "gt_head_center": [
+          258.0,
+          314.0
+        ],
+        "gt_head_radius_px": 45.20449553303125
+      },
+      "Left": {
+        "center_x_px": 787.0,
+        "center_y_px": 310.4914092913971,
+        "radius_px": 41.21080406860027,
+        "diameter_px": 82.42160813720054,
+        "area_px2": 5983.0,
+        "perimeter_px": 285.4213562011719,
+        "equivalent_diameter_px": 87.27996446006654,
+        "circularity": 0.9229027415260701,
+        "rms_residual_px": 7.214996870976612,
+        "n_contour_points": 120,
+        "fit_method": "taubin",
+        "radius_mm": 5.893144981809838,
+        "diameter_mm": 11.786289963619677,
+        "area_mm2": 122.34636699999997,
+        "perimeter_mm": 40.815253936767576,
+        "mm_per_pixel": 0.143,
+        "calibration_source": "user",
+        "circularity_warning": false,
+        "notes": [
+          "Excluded neck arc fraction=0.25 (30/120 pts)"
+        ],
+        "side": "Left",
+        "gt_head_center": [
+          787.0,
+          323.0
+        ],
+        "gt_head_radius_px": 43.665641760901124
+      }
+    }
+  },
+  {
+    "image": "data/raw/phantom_004.png",
+    "image_id": "phantom_004",
+    "mm_per_pixel": 0.143,
+    "calibration_source": "user",
+    "sides": {
+      "Right": {
+        "center_x_px": 257.0,
+        "center_y_px": 336.8695446049381,
+        "radius_px": 43.18653605396815,
+        "diameter_px": 86.3730721079363,
+        "area_px2": 6561.0,
+        "perimeter_px": 299.0782079696655,
+        "equivalent_diameter_px": 91.39871253473652,
+        "circularity": 0.9217440912080215,
+        "rms_residual_px": 7.55556950244923,
+        "n_contour_points": 120,
+        "fit_method": "taubin",
+        "radius_mm": 6.175674655717445,
+        "diameter_mm": 12.35134931143489,
+        "area_mm2": 134.16588899999996,
+        "perimeter_mm": 42.76818373966217,
+        "mm_per_pixel": 0.143,
+        "calibration_source": "user",
+        "circularity_warning": false,
+        "notes": [
+          "Excluded neck arc fraction=0.25 (30/120 pts)"
+        ],
+        "side": "Right",
+        "gt_head_center": [
+          257.0,
+          350.0
+        ],
+        "gt_head_radius_px": 45.73242988290268
+      },
+      "Left": {
+        "center_x_px": 768.9784876228508,
+        "center_y_px": 332.36944211408183,
+        "radius_px": 46.19157369803728,
+        "diameter_px": 92.38314739607456,
+        "area_px2": 7454.0,
+        "perimeter_px": 319.22034430503845,
+        "equivalent_diameter_px": 97.42036525519653,
+        "circularity": 0.9192171724561161,
+        "rms_residual_px": 7.804278031760506,
+        "n_contour_points": 122,
+        "fit_method": "taubin",
+        "radius_mm": 6.6053950388193305,
+        "diameter_mm": 13.210790077638661,
+        "area_mm2": 152.42684599999995,
+        "perimeter_mm": 45.648509235620494,
+        "mm_per_pixel": 0.143,
+        "calibration_source": "user",
+        "circularity_warning": false,
+        "notes": [
+          "Excluded neck arc fraction=0.25 (30/122 pts)"
+        ],
+        "side": "Left",
+        "gt_head_center": [
+          768.0,
+          346.0
+        ],
+        "gt_head_radius_px": 48.784307376513866
+      }
+    }
+  },
+  {
+    "image": "data/raw/phantom_005.png",
+    "image_id": "phantom_005",
+    "mm_per_pixel": 0.143,
+    "calibration_source": "user",
+    "sides": {
+      "Right": {
+        "center_x_px": 236.0,
+        "center_y_px": 299.4462770502221,
+        "radius_px": 38.326592871863454,
+        "diameter_px": 76.65318574372691,
+        "area_px2": 5189.0,
+        "perimeter_px": 266.1076469421387,
+        "equivalent_diameter_px": 81.28247042032346,
+        "circularity": 0.9208286544262934,
+        "rms_residual_px": 6.688682677676244,
+        "n_contour_points": 120,
+        "fit_method": "taubin",
+        "radius_mm": 5.480702780676474,
+        "diameter_mm": 10.961405561352947,
+        "area_mm2": 106.10986099999998,
+        "perimeter_mm": 38.053393512725826,
+        "mm_per_pixel": 0.143,
+        "calibration_source": "user",
+        "circularity_warning": false,
+        "notes": [
+          "Excluded neck arc fraction=0.25 (30/120 pts)"
+        ],
+        "side": "Right",
+        "gt_head_center": [
+          236.0,
+          311.0
+        ],
+        "gt_head_radius_px": 40.65139143099624
+      },
+      "Left": {
+        "center_x_px": 787.0,
+        "center_y_px": 302.8251330274591,
+        "radius_px": 43.2172506741004,
+        "diameter_px": 86.4345013482008,
+        "area_px2": 6569.0,
+        "perimeter_px": 299.0782070159912,
+        "equivalent_diameter_px": 91.45441798713325,
+        "circularity": 0.922868003926291,
+        "rms_residual_px": 7.57143836269939,
+        "n_contour_points": 120,
+        "fit_method": "taubin",
+        "radius_mm": 6.180066846396357,
+        "diameter_mm": 12.360133692792713,
+        "area_mm2": 134.32948099999996,
+        "perimeter_mm": 42.76818360328674,
+        "mm_per_pixel": 0.143,
+        "calibration_source": "user",
+        "circularity_warning": false,
+        "notes": [
+          "Excluded neck arc fraction=0.25 (30/120 pts)"
+        ],
+        "side": "Left",
+        "gt_head_center": [
+          787.0,
+          316.0
+        ],
+        "gt_head_radius_px": 45.80140616457687
+      }
+    }
+  },
+  {
+    "image": "data/raw/phantom_006.png",
+    "image_id": "phantom_006",
+    "mm_per_pixel": 0.143,
+    "calibration_source": "user",
+    "sides": {
+      "Right": {
+        "center_x_px": 270.9795208219771,
+        "center_y_px": 326.30014318979937,
+        "radius_px": 38.27938041963483,
+        "diameter_px": 76.55876083926967,
+        "area_px2": 5264.0,
+        "perimeter_px": 270.10764515399933,
+        "equivalent_diameter_px": 81.86777732103087,
+        "circularity": 0.9066757313249455,
+        "rms_residual_px": 7.501544873994921,
+        "n_contour_points": 128,
+        "fit_method": "taubin",
+        "radius_mm": 5.473951400007781,
+        "diameter_mm": 10.947902800015562,
+        "area_mm2": 107.64353599999997,
+        "perimeter_mm": 38.6253932570219,
+        "mm_per_pixel": 0.143,
+        "calibration_source": "user",
+        "circularity_warning": false,
+        "notes": [
+          "Excluded neck arc fraction=0.25 (34/128 pts)"
+        ],
+        "side": "Right",
+        "gt_head_center": [
+          271.0,
+          339.0
+        ],
+        "gt_head_radius_px": 41.050538305364746
+      },
+      "Left": {
+        "center_x_px": 768.0013093906314,
+        "center_y_px": 299.84594286364495,
+        "radius_px": 37.49640953931482,
+        "diameter_px": 74.99281907862964,
+        "area_px2": 4954.0,
+        "perimeter_px": 260.45079040527344,
+        "equivalent_diameter_px": 79.42058111483443,
+        "circularity": 0.9177291083152327,
+        "rms_residual_px": 6.501970605216816,
+        "n_contour_points": 120,
+        "fit_method": "taubin",
+        "radius_mm": 5.361986564122018,
+        "diameter_mm": 10.723973128244037,
+        "area_mm2": 101.30434599999998,
+        "perimeter_mm": 37.2444630279541,
+        "mm_per_pixel": 0.143,
+        "calibration_source": "user",
+        "circularity_warning": false,
+        "notes": [
+          "Excluded neck arc fraction=0.25 (30/120 pts)"
+        ],
+        "side": "Left",
+        "gt_head_center": [
+          768.0,
+          311.0
+        ],
+        "gt_head_radius_px": 39.79450845925329
+      }
+    }
+  },
+  {
+    "image": "data/raw/phantom_007.png",
+    "image_id": "phantom_007",
+    "mm_per_pixel": 0.143,
+    "calibration_source": "user",
+    "sides": {
+      "Right": {
+        "center_x_px": 234.25840525770397,
+        "center_y_px": 330.47825170160314,
+        "radius_px": 41.357515693448654,
+        "diameter_px": 82.71503138689731,
+        "area_px2": 6026.0,
+        "perimeter_px": 287.76449966430664,
+        "equivalent_diameter_px": 87.59304479565768,
+        "circularity": 0.9144596765147659,
+        "rms_residual_px": 7.191375808716713,
+        "n_contour_points": 124,
+        "fit_method": "taubin",
+        "radius_mm": 5.914124744163157,
+        "diameter_mm": 11.828249488326314,
+        "area_mm2": 123.22567399999997,
+        "perimeter_mm": 41.150323451995845,
+        "mm_per_pixel": 0.143,
+        "calibration_source": "user",
+        "circularity_warning": false,
+        "notes": [
+          "Excluded neck arc fraction=0.25 (30/124 pts)"
+        ],
+        "side": "Right",
+        "gt_head_center": [
+          233.0,
+          343.0
+        ],
+        "gt_head_radius_px": 43.90522181264567
+      },
+      "Left": {
+        "center_x_px": 753.0020389957438,
+        "center_y_px": 324.31127847880896,
+        "radius_px": 38.55037893930932,
+        "diameter_px": 77.10075787861864,
+        "area_px2": 5234.0,
+        "perimeter_px": 266.107647895813,
+        "equivalent_diameter_px": 81.63415815174332,
+        "circularity": 0.9288142498982875,
+        "rms_residual_px": 6.675836669417099,
+        "n_contour_points": 104,
+        "fit_method": "taubin",
+        "radius_mm": 5.512704188321232,
+        "diameter_mm": 11.025408376642464,
+        "area_mm2": 107.03006599999998,
+        "perimeter_mm": 38.05339364910125,
+        "mm_per_pixel": 0.143,
+        "calibration_source": "user",
+        "circularity_warning": false,
+        "notes": [
+          "Excluded neck arc fraction=0.25 (26/104 pts)"
+        ],
+        "side": "Left",
+        "gt_head_center": [
+          753.0,
+          336.0
+        ],
+        "gt_head_radius_px": 40.89147217526385
+      }
+    }
+  },
+  {
+    "image": "data/raw/phantom_008.png",
+    "image_id": "phantom_008",
+    "mm_per_pixel": 0.143,
+    "calibration_source": "user",
+    "sides": {
+      "Right": {
+        "center_x_px": 246.99451121701168,
+        "center_y_px": 339.39403334354483,
+        "radius_px": 37.256696649731104,
+        "diameter_px": 74.51339329946221,
+        "area_px2": 5016.0,
+        "perimeter_px": 262.1076455116272,
+        "equivalent_diameter_px": 79.91601564387189,
+        "circularity": 0.917504099500799,
+        "rms_residual_px": 7.375522951735769,
+        "n_contour_points": 112,
+        "fit_method": "taubin",
+        "radius_mm": 5.327707620911547,
+        "diameter_mm": 10.655415241823095,
+        "area_mm2": 102.57218399999998,
+        "perimeter_mm": 37.48139330816269,
+        "mm_per_pixel": 0.143,
+        "calibration_source": "user",
+        "circularity_warning": false,
+        "notes": [
+          "Excluded neck arc fraction=0.25 (30/112 pts)"
+        ],
+        "side": "Right",
+        "gt_head_center": [
+          247.0,
+          352.0
+        ],
+        "gt_head_radius_px": 40.10245988820057
+      },
+      "Left": {
+        "center_x_px": 782.0,
+        "center_y_px": 323.904089939515,
+        "radius_px": 45.93019309652671,
+        "diameter_px": 91.86038619305342,
+        "area_px2": 7431.0,
+        "perimeter_px": 318.39191722869873,
+        "equivalent_diameter_px": 97.26994940333316,
+        "circularity": 0.921155728231346,
+        "rms_residual_px": 8.095064377343359,
+        "n_contour_points": 136,
+        "fit_method": "taubin",
+        "radius_mm": 6.5680176128033185,
+        "diameter_mm": 13.136035225606637,
+        "area_mm2": 151.95651899999996,
+        "perimeter_mm": 45.53004416370391,
+        "mm_per_pixel": 0.143,
+        "calibration_source": "user",
+        "circularity_warning": false,
+        "notes": [
+          "Excluded neck arc fraction=0.25 (34/136 pts)"
+        ],
+        "side": "Left",
+        "gt_head_center": [
+          782.0,
+          338.0
+        ],
+        "gt_head_radius_px": 48.75086910967649
+      }
+    }
+  },
+  {
+    "image": "data/raw/phantom_009.png",
+    "image_id": "phantom_009",
+    "mm_per_pixel": 0.143,
+    "calibration_source": "user",
+    "sides": {
+      "Right": {
+        "center_x_px": 254.44992239776096,
+        "center_y_px": 311.1808422566714,
+        "radius_px": 45.640447861652845,
+        "diameter_px": 91.28089572330569,
+        "area_px2": 7336.0,
+        "perimeter_px": 317.56348860263824,
+        "equivalent_diameter_px": 96.6461861646757,
+        "circularity": 0.9141302026711671,
+        "rms_residual_px": 7.921825740366105,
+        "n_contour_points": 137,
+        "fit_method": "taubin",
+        "radius_mm": 6.5265840442163565,
+        "diameter_mm": 13.053168088432713,
+        "area_mm2": 150.01386399999996,
+        "perimeter_mm": 45.411578870177266,
+        "mm_per_pixel": 0.143,
+        "calibration_source": "user",
+        "circularity_warning": false,
+        "notes": [
+          "Excluded neck arc fraction=0.25 (34/137 pts)"
+        ],
+        "side": "Right",
+        "gt_head_center": [
+          255.0,
+          325.0
+        ],
+        "gt_head_radius_px": 48.5924304520123
+      },
+      "Left": {
+        "center_x_px": 766.210419665659,
+        "center_y_px": 318.6966070045776,
+        "radius_px": 41.26860374449909,
+        "diameter_px": 82.53720748899818,
+        "area_px2": 6089.0,
+        "perimeter_px": 290.24977922439575,
+        "equivalent_diameter_px": 88.04973360489177,
+        "circularity": 0.9082638768782869,
+        "rms_residual_px": 7.685888294327799,
+        "n_contour_points": 135,
+        "fit_method": "taubin",
+        "radius_mm": 5.901410335463369,
+        "diameter_mm": 11.802820670926739,
+        "area_mm2": 124.51396099999997,
+        "perimeter_mm": 41.50571842908859,
+        "mm_per_pixel": 0.143,
+        "calibration_source": "user",
+        "circularity_warning": false,
+        "notes": [
+          "Excluded neck arc fraction=0.25 (34/135 pts)"
+        ],
+        "side": "Left",
+        "gt_head_center": [
+          765.0,
+          332.0
+        ],
+        "gt_head_radius_px": 44.18138990918025
+      }
+    }
+  },
+  {
+    "image": "data/raw/phantom_010.png",
+    "image_id": "phantom_010",
+    "mm_per_pixel": 0.143,
+    "calibration_source": "user",
+    "sides": {
+      "Right": {
+        "center_x_px": 238.71777487067456,
+        "center_y_px": 328.81996398018373,
+        "radius_px": 46.398961094364964,
+        "diameter_px": 92.79792218872993,
+        "area_px2": 7487.0,
+        "perimeter_px": 321.56348872184753,
+        "equivalent_diameter_px": 97.63577454720253,
+        "circularity": 0.9098802401777821,
+        "rms_residual_px": 7.6301943142025905,
+        "n_contour_points": 139,
+        "fit_method": "taubin",
+        "radius_mm": 6.635051436494189,
+        "diameter_mm": 13.270102872988378,
+        "area_mm2": 153.10166299999997,
+        "perimeter_mm": 45.98357888722419,
+        "mm_per_pixel": 0.143,
+        "calibration_source": "user",
+        "circularity_warning": false,
+        "notes": [
+          "Excluded neck arc fraction=0.25 (34/139 pts)"
+        ],
+        "side": "Right",
+        "gt_head_center": [
+          240.0,
+          342.0
+        ],
+        "gt_head_radius_px": 48.8549570128275
+      },
+      "Left": {
+        "center_x_px": 786.2126887870335,
+        "center_y_px": 327.7766949376255,
+        "radius_px": 39.83190827684246,
+        "diameter_px": 79.66381655368492,
+        "area_px2": 5613.0,
+        "perimeter_px": 278.93607223033905,
+        "equivalent_diameter_px": 84.53811900319565,
+        "circularity": 0.906557893791546,
+        "rms_residual_px": 7.209574295739919,
+        "n_contour_points": 131,
+        "fit_method": "taubin",
+        "radius_mm": 5.6959628835884715,
+        "diameter_mm": 11.391925767176943,
+        "area_mm2": 114.78023699999997,
+        "perimeter_mm": 39.88785832893848,
+        "mm_per_pixel": 0.143,
+        "calibration_source": "user",
+        "circularity_warning": false,
+        "notes": [
+          "Excluded neck arc fraction=0.25 (34/131 pts)"
+        ],
+        "side": "Left",
+        "gt_head_center": [
+          785.0,
+          340.0
+        ],
+        "gt_head_radius_px": 42.47069529039554
+      }
+    }
+  },
+  {
+    "image": "data/raw/phantom_011.png",
+    "image_id": "phantom_011",
+    "mm_per_pixel": 0.143,
+    "calibration_source": "user",
+    "sides": {
+      "Right": {
+        "center_x_px": 235.0,
+        "center_y_px": 296.6486885627434,
+        "radius_px": 44.214069631518534,
+        "diameter_px": 88.42813926303707,
+        "area_px2": 6881.0,
+        "perimeter_px": 307.0782060623169,
+        "equivalent_diameter_px": 93.60107535345229,
+        "circularity": 0.9169875351734756,
+        "rms_residual_px": 7.640850810378114,
+        "n_contour_points": 136,
+        "fit_method": "taubin",
+        "radius_mm": 6.32261195730715,
+        "diameter_mm": 12.6452239146143,
+        "area_mm2": 140.70956899999996,
+        "perimeter_mm": 43.912183466911316,
+        "mm_per_pixel": 0.143,
+        "calibration_source": "user",
+        "circularity_warning": false,
+        "notes": [
+          "Excluded neck arc fraction=0.25 (34/136 pts)"
+        ],
+        "side": "Right",
+        "gt_head_center": [
+          235.0,
+          310.0
+        ],
+        "gt_head_radius_px": 46.89847875272622
+      },
+      "Left": {
+        "center_x_px": 767.0,
+        "center_y_px": 295.74840122087454,
+        "radius_px": 41.83067186185199,
+        "diameter_px": 83.66134372370398,
+        "area_px2": 6297.0,
+        "perimeter_px": 293.4213533401489,
+        "equivalent_diameter_px": 89.54099292054629,
+        "circularity": 0.9190944119630989,
+        "rms_residual_px": 8.121178125086107,
+        "n_contour_points": 116,
+        "fit_method": "taubin",
+        "radius_mm": 5.981786076244834,
+        "diameter_mm": 11.963572152489668,
+        "area_mm2": 128.76735299999996,
+        "perimeter_mm": 41.959253527641295,
+        "mm_per_pixel": 0.143,
+        "calibration_source": "user",
+        "circularity_warning": false,
+        "notes": [
+          "Excluded neck arc fraction=0.25 (30/116 pts)"
+        ],
+        "side": "Left",
+        "gt_head_center": [
+          767.0,
+          310.0
+        ],
+        "gt_head_radius_px": 44.803345536504175
+      }
+    }
+  }
+]

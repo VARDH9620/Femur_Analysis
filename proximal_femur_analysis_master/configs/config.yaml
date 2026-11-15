@@ -1,0 +1,259 @@
+# =============================================================================
+# Proximal Femur Analysis - Master Pipeline Configuration
+# =============================================================================
+# Unified configuration for the MONAI deep-learning backbone (Project B) and
+# the classical OpenCV pipeline (Project A). All paths are relative to the
+# project root (the directory containing train.py).
+#
+# RESEARCH-USE ONLY. This software is NOT a clinical diagnostic system. It
+# does not estimate BMD or T-scores and does not diagnose osteoporosis.
+# =============================================================================
+
+project:
+  name: "proximal_femur_analysis"
+  seed: 42
+  num_workers: 4
+
+paths:
+  # Root data dir: expects subfolders with image + matching *_gtmask*.png labels.
+  data_root: "data/raw"
+  output_dir: "outputs"
+  # Split JSON written/overwritten by train.py; if absent train.py creates a
+  # random split on first run.
+  split_file: "outputs/dataset_split.json"
+  checkpoint_dir: "outputs/checkpoints"
+  # Classical-pipeline (Project A) output subdirectories (created on demand).
+  classical_preprocessed_dir: "outputs/preprocessed"
+  classical_detections_dir: "outputs/detections"
+  classical_masks_dir: "outputs/masks"
+  classical_rois_dir: "outputs/rois"
+  classical_figures_dir: "outputs/figures"
+  classical_reports_dir: "outputs/reports"
+  classical_measurements_dir: "outputs/measurements"
+  # Trained weight files for the classical backends (optional; classical
+  # baseline is used when these are absent).
+  yolo_weights: "outputs/checkpoints/best_detection.pt"
+  yolo_pretrained: "yolov8n.pt"
+  unet_classical_weights: "outputs/checkpoints/best_segmentation.pth"
+
+# ---------------------------------------------------------------------------
+# Pixel calibration (physical units). For DICOM inputs these are read from
+# PixelSpacing (0028,0030) / ImagerPixelSpacing (0018,1164) automatically
+# and override the defaults below. For non-DICOM inputs the CLI flag
+# --mm-per-pixel (or the value here) is used.
+# ---------------------------------------------------------------------------
+calibration:
+  default_mm_per_pixel: 0.143   # ~143 microns; typical adult AP pelvis DR
+  allow_default_fallback: true
+  non_square_policy: "mean"     # one of: "mean", "row", "col", "raise"
+
+# ---------------------------------------------------------------------------
+# Image / preprocessing (shared by both backbones)
+# ---------------------------------------------------------------------------
+preprocess:
+  spatial_size: [512, 512]      # training/inference resize target (H, W)
+  intensity_lower_percentile: 0.5
+  intensity_upper_percentile: 99.5
+  intensity_b_min: 0.0
+  intensity_b_max: 1.0
+  raw_clip_low: 0
+  raw_clip_high: 0
+  # Classical-pipeline (Module 1) working size, CLAHE and denoise settings.
+  target_size: [1024, 1024]      # (width, height)
+  clahe_clip_limit: 2.0
+  clahe_tile_grid_size: [8, 8]
+  gaussian_kernel: [3, 3]
+
+# ---------------------------------------------------------------------------
+# Image quality assessment (Module 1b - classical pipeline)
+# ---------------------------------------------------------------------------
+quality:
+  sharpness_min_laplacian_var: 35.0
+  contrast_min_std: 25.0
+  overexposure_fraction_max: 0.05
+  underexposure_fraction_max: 0.30
+
+# ---------------------------------------------------------------------------
+# Augmentation (training only)
+# ---------------------------------------------------------------------------
+augmentation:
+  rand_affine:
+    rotate_range: [0.15]
+    translate_range: [0.05, 0.05]
+    scale_range: [0.10]
+    prob: 0.8
+  rand_gaussian_noise:
+    std: 0.02
+    prob: 0.3
+  rand_gaussian_smooth:
+    sigma_x: [0.25, 0.75]
+    sigma_y: [0.25, 0.75]
+    prob: 0.2
+  rand_adjust_contrast:
+    gamma: [0.7, 1.5]
+    prob: 0.3
+  # Classical augmentation pair probabilities (training/train_unet.py)
+  pair:
+    p_flip: 0.5
+    p_gamma: 0.3
+    p_noise: 0.3
+    p_blur: 0.2
+
+# ---------------------------------------------------------------------------
+# Model architecture (MONAI UNet - deep-learning backbone)
+# ---------------------------------------------------------------------------
+model:
+  name: "unet"                  # unet | attention_unet | dynunet
+  spatial_dims: 2
+  in_channels: 1
+  out_channels: 4               # 0=bg, 1=femoral head, 2=neck/shaft, 3=acetabulum
+  channels: [16, 32, 64, 128, 256]
+  strides: [[2, 2], [2, 2], [2, 2], [2, 2]]
+  num_res_units: 2
+  dropout: 0.1
+  norm: "BATCH"
+  activation: "ReLU"
+  pretrained_checkpoint: ""
+
+# ---------------------------------------------------------------------------
+# Loss, optimiser, scheduler
+# ---------------------------------------------------------------------------
+loss:
+  name: "DiceCELoss"
+  to_onehot_y: true
+  softmax: true
+  include_background: true
+  lambda_dice: 1.0
+  lambda_ce: 1.0
+  # Per-class weights [bg, femoral_head, neck/shaft, acetabulum].
+  class_weights: [0.1, 1.0, 0.4, 1.0]
+
+optimizer:
+  name: "AdamW"
+  lr: 2.0e-4
+  weight_decay: 1.0e-5
+  betas: [0.9, 0.999]
+
+scheduler:
+  name: "CosineAnnealingLR"
+  T_max: 100
+  eta_min: 1.0e-6
+
+# ---------------------------------------------------------------------------
+# Training
+# ---------------------------------------------------------------------------
+training:
+  max_epochs: 100
+  val_interval: 1
+  batch_size: 4
+  val_batch_size: 4
+  amp: false
+  save_best_metric: true
+  best_metric_delta: 1.0e-4
+
+# ---------------------------------------------------------------------------
+# Post-processing on the predicted multiclass mask
+# ---------------------------------------------------------------------------
+postprocess:
+  keep_largest_component: true
+  fill_holes: true
+  morph_closing_radius: 2
+
+# ---------------------------------------------------------------------------
+# Morphometry / circle fitting (deep-learning morphometry path)
+# ---------------------------------------------------------------------------
+morphometry:
+  fitter: "taubin"
+  exclude_neck_fraction: 0.25
+  ransac:
+    min_samples: 0.4
+    residual_threshold_px: 3.0
+    max_trials: 500
+  min_contour_points: 25
+  circularity_warning_threshold: 0.85
+
+# ---------------------------------------------------------------------------
+# Inference
+# ---------------------------------------------------------------------------
+inference:
+  sliding_window: false
+  overlap: 0.25
+  tta: false
+
+# ---------------------------------------------------------------------------
+# Laterality convention (shared - patient-anatomical display convention).
+# Standard AP pelvis radiograph: patient RIGHT appears on image-left, patient
+# LEFT on image-right. YOLO class labels refer to the PATIENT's anatomical
+# side, never to image position alone.
+# ---------------------------------------------------------------------------
+laterality:
+  convention: "patient_anatomical"
+  image_left_is_patient: "Right"
+  image_right_is_patient: "Left"
+  yolo_class_names: {0: "Left_Femur", 1: "Right_Femur"}
+
+# ---------------------------------------------------------------------------
+# Classical localisation (Module 2 - YOLO + OpenCV baseline)
+# ---------------------------------------------------------------------------
+localization:
+  yolo_model: "yolov8n.pt"
+  yolo_epochs: 100
+  yolo_img_size: 640
+  yolo_batch: 8
+  yolo_optimizer: "AdamW"
+  yolo_lr0: 0.001
+  yolo_seed: 42
+  yolo_patience: 15
+  yolo_conf_threshold: 0.25
+  detection_min_confidence: 0.10
+  classical_min_bone_area_fraction: 0.004
+  classical_max_components: 6
+
+# ---------------------------------------------------------------------------
+# Classical segmentation (Module 3 - U-Net binary + OpenCV baseline)
+# ---------------------------------------------------------------------------
+segmentation_classical:
+  unet_input_size: 256
+  unet_num_classes: 2
+  unet_lr: 0.0001
+  unet_batch: 8
+  unet_epochs: 100
+  unet_seed: 42
+  seg_prob_threshold: 0.5
+  seg_min_component_area: 150
+
+# ---------------------------------------------------------------------------
+# ROI extraction (Module 4)
+# ---------------------------------------------------------------------------
+roi:
+  head_search_fraction: 0.55
+  neck_band_thickness_fraction: 0.10
+  trabecular_erosion_kernel: [5, 5]
+  cortical_threshold_delta: 18
+
+# ---------------------------------------------------------------------------
+# Texture / structural analysis (Module 5)
+# ---------------------------------------------------------------------------
+texture:
+  glcm_levels: 32
+  glcm_distances: [1]
+  glcm_angles: [0.0, 0.7853981633974483, 1.5707963267948966, 2.356194490192345]
+  lbp_p: 8
+  lbp_r: 1
+  lbp_method: "uniform"
+  entropy_levels: 64
+  porosity_threshold_rule: "otsu_within_trabecular_roi"
+  porosity_fixed_threshold: 50
+  canny_low: 60
+  canny_high: 150
+
+# ---------------------------------------------------------------------------
+# Synthetic phantom generator (training/synthetic_phantom.py)
+# ---------------------------------------------------------------------------
+phantom:
+  img_size: [1024, 1024]
+  n_images: 12
+  seed: 42
+
+software:
+  version: "1.0.0"
