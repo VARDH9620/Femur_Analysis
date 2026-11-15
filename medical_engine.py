@@ -5,7 +5,7 @@ Test-Time Augmentation (TTA), and Edge-Guided Boundary Snapping for X-Rays.
 """
 
 from pathlib import Path
-from typing import Dict, Optional, Tuple
+from typing import Dict, Optional, Tuple, Union
 
 import cv2
 import numpy as np
@@ -341,15 +341,16 @@ def generate_curtain_view(orig_gray: np.ndarray, overlay_bgr: np.ndarray, split_
 def compute_femur_orthopedic_morphometry(
     crop_bgr: np.ndarray,
     crop_mask: np.ndarray,
-    side: str = "Left"
+    side: str = "Left",
+    pixel_spacing_mm: Union[float, str] = 0.175
 ) -> Dict:
     """
     Automated Orthopedic Morphometry & Angular Decomposition:
     1. Yellow cortical bone external contour.
-    2. Femoral head center of rotation & radius.
+    2. Femoral head center of rotation & radius/diameter (mm & cm).
     3. Longitudinal femoral shaft anatomical axis (cyan line).
-    4. Minimal femoral neck isthmus cross-section & neck axis (cyan line).
-    5. DEXA standard rectangular Neck ROI box (cyan box).
+    4. Minimal femoral neck isthmus cross-section & neck axis (cyan line, mm & cm).
+    5. DEXA standard rectangular Neck ROI box (cyan box, mm & cm).
     6. Neck-Shaft Angle (NSA / CCD Angle - Collum-Diaphyseal Angle):
        - Normal: 120 deg - 135 deg
        - Coxa Vara: < 120 deg
@@ -437,6 +438,24 @@ def compute_femur_orthopedic_morphometry(
 
     neck_w = float(min_w) if min_w < 9000.0 else float(r_head * 0.85)
 
+    # Physical Scale Metric Calibration (mm & cm)
+    if isinstance(pixel_spacing_mm, str) and pixel_spacing_mm.lower() == "auto":
+        # Standard adult anatomical femoral head diameter ~46.0 mm reference
+        eff_spacing = 46.0 / (2.0 * max(10.0, r_head))
+    else:
+        try:
+            eff_spacing = float(pixel_spacing_mm) if float(pixel_spacing_mm) > 0 else 0.175
+        except (ValueError, TypeError):
+            eff_spacing = 0.175
+
+    neck_w_mm = neck_w * eff_spacing
+    neck_w_cm = neck_w_mm / 10.0
+
+    r_head_mm = r_head * eff_spacing
+    r_head_cm = r_head_mm / 10.0
+    d_head_mm = 2.0 * r_head_mm
+    d_head_cm = d_head_mm / 10.0
+
     # 5. Neck-Shaft Angle (NSA / CCD) Calculation
     v_shaft = np.array([vx, vy], dtype=np.float32)
     cos_theta = np.clip(np.dot(v_neck, v_shaft), -1.0, 1.0)
@@ -480,6 +499,11 @@ def compute_femur_orthopedic_morphometry(
     # C. DEXA-Style Rectangular Neck ROI Box
     box_w = max(24.0, neck_w * 1.12)
     box_h = max(28.0, neck_w * 0.65)
+    box_w_mm = box_w * eff_spacing
+    box_w_cm = box_w_mm / 10.0
+    box_h_mm = box_h * eff_spacing
+    box_h_cm = box_h_mm / 10.0
+
     c_pt = np.array([neck_pt[0], neck_pt[1]], dtype=np.float32)
     p1 = c_pt - u_perp * (box_w / 2.0) - v_neck * (box_h / 2.0)
     p2 = c_pt + u_perp * (box_w / 2.0) - v_neck * (box_h / 2.0)
@@ -488,6 +512,13 @@ def compute_femur_orthopedic_morphometry(
     box_pts = np.array([p1, p2, p3, p4], dtype=np.int32)
     cv2.polylines(vis, [box_pts], isClosed=True, color=cyan, thickness=2, lineType=cv2.LINE_AA)
 
+    # In-situ DEXA Box Dimension Label
+    top_y = min(p1[1], p2[1], p3[1], p4[1])
+    top_x = min(p1[0], p2[0], p3[0], p4[0])
+    dexa_lbl = f"DEXA: {box_w_mm:.1f}x{box_h_mm:.1f}mm"
+    cv2.putText(vis, dexa_lbl, (max(6, int(top_x)), max(16, int(top_y) - 6)),
+                cv2.FONT_HERSHEY_SIMPLEX, 0.40, cyan, 1, cv2.LINE_AA)
+
     # D. Trigonometric Angle Projection Wedge
     cv2.polylines(vis, [np.array([[hx, hy], [ix, iy], [p_s1[0], p_s1[1]]], dtype=np.int32)],
                   isClosed=True, color=cyan, thickness=1, lineType=cv2.LINE_AA)
@@ -495,13 +526,16 @@ def compute_femur_orthopedic_morphometry(
     # E. Femoral Head Center of Rotation Circle & Dot
     cv2.circle(vis, head_pt, 4, (255, 255, 255), -1, cv2.LINE_AA)
     cv2.circle(vis, head_pt, int(r_head), (255, 255, 255), 1, cv2.LINE_AA)
+    head_lbl = f"Head: {d_head_mm:.1f}mm"
+    cv2.putText(vis, head_lbl, (max(6, int(hx - r_head)), max(16, int(hy - r_head) - 6)),
+                cv2.FONT_HERSHEY_SIMPLEX, 0.40, (255, 255, 255), 1, cv2.LINE_AA)
 
-    # F. High-Contrast Anatomical Scorecard Badge
-    badge_w = min(cw - 16, 380)
+    # F. High-Contrast Anatomical Scorecard Badge (mm & cm)
+    badge_w = min(cw - 16, 420)
     cv2.rectangle(vis, (8, ch - 44), (8 + badge_w, ch - 8), (15, 23, 42), -1)
     cv2.rectangle(vis, (8, ch - 44), (8 + badge_w, ch - 8), (2, 132, 199), 1)
-    badge_txt = f"NSA: {nsa_deg:.1f}° ({nsa_status}) | W: {neck_w:.0f}px"
-    cv2.putText(vis, badge_txt, (14, ch - 20), cv2.FONT_HERSHEY_SIMPLEX, 0.44, (255, 255, 255), 1, cv2.LINE_AA)
+    badge_txt = f"NSA: {nsa_deg:.1f}° ({nsa_status}) | Neck: {neck_w_mm:.1f}mm ({neck_w_cm:.2f}cm)"
+    cv2.putText(vis, badge_txt, (14, ch - 20), cv2.FONT_HERSHEY_SIMPLEX, 0.42, (255, 255, 255), 1, cv2.LINE_AA)
 
     return {
         "status": "SUCCESS",
@@ -509,7 +543,20 @@ def compute_femur_orthopedic_morphometry(
         "nsa_status": nsa_status,
         "head_center": head_pt,
         "head_radius_px": float(r_head),
+        "head_radius_mm": float(r_head_mm),
+        "head_radius_cm": float(r_head_cm),
+        "head_diameter_mm": float(d_head_mm),
+        "head_diameter_cm": float(d_head_cm),
         "neck_width_px": float(neck_w),
+        "neck_width_mm": float(neck_w_mm),
+        "neck_width_cm": float(neck_w_cm),
+        "dexa_box_w_px": float(box_w),
+        "dexa_box_h_px": float(box_h),
+        "dexa_box_w_mm": float(box_w_mm),
+        "dexa_box_h_mm": float(box_h_mm),
+        "dexa_box_w_cm": float(box_w_cm),
+        "dexa_box_h_cm": float(box_h_cm),
+        "pixel_spacing_mm": float(eff_spacing),
         "neck_center": neck_pt,
         "cortical_ratio": float(best_cwr),
         "annotated_bgr": vis
@@ -519,7 +566,8 @@ def compute_femur_orthopedic_morphometry(
 def extract_proximal_femur_rois(
     img_bgr: np.ndarray,
     multi_mask: np.ndarray,
-    padding_ratio: float = 0.15
+    padding_ratio: float = 0.15,
+    pixel_spacing_mm: Union[float, str] = 0.175
 ) -> Dict[str, dict]:
     """
     Extracts side-specific Left and Right Proximal Femur Regions of Interest (ROIs).
@@ -625,7 +673,9 @@ def extract_proximal_femur_rois(
         femur_px = int(np.count_nonzero(crop_multi == class_ids[0]))
 
         # Automated Orthopedic Morphometry & CCD / NSA Angle Decomposition
-        morph = compute_femur_orthopedic_morphometry(crop_bgr, sub_femur, side=side)
+        morph = compute_femur_orthopedic_morphometry(
+            crop_bgr, sub_femur, side=side, pixel_spacing_mm=pixel_spacing_mm
+        )
 
         rois[side] = {
             "present": True,
@@ -636,7 +686,18 @@ def extract_proximal_femur_rois(
             "nsa_deg": morph.get("nsa_deg"),
             "nsa_status": morph.get("nsa_status"),
             "head_radius_px": morph.get("head_radius_px"),
+            "head_radius_mm": morph.get("head_radius_mm"),
+            "head_radius_cm": morph.get("head_radius_cm"),
+            "head_diameter_mm": morph.get("head_diameter_mm"),
+            "head_diameter_cm": morph.get("head_diameter_cm"),
             "neck_width_px": morph.get("neck_width_px"),
+            "neck_width_mm": morph.get("neck_width_mm"),
+            "neck_width_cm": morph.get("neck_width_cm"),
+            "dexa_box_w_mm": morph.get("dexa_box_w_mm"),
+            "dexa_box_h_mm": morph.get("dexa_box_h_mm"),
+            "dexa_box_w_cm": morph.get("dexa_box_w_cm"),
+            "dexa_box_h_cm": morph.get("dexa_box_h_cm"),
+            "pixel_spacing_mm": morph.get("pixel_spacing_mm"),
             "cortical_ratio": morph.get("cortical_ratio"),
             "bbox": (int(x0), int(y0), int(x1 - x0), int(y1 - y0)),
             "width_px": int(x1 - x0),

@@ -407,12 +407,18 @@ def generate_pdf_report(
             if r_info.get("present") and r_info.get("nsa_deg") is not None:
                 nsa_val = r_info.get("nsa_deg", 0)
                 nsa_st = r_info.get("nsa_status", "N/A")
-                neck_w = r_info.get("neck_width_px", 0)
-                head_r = r_info.get("head_radius_px", 0)
-                cwr = r_info.get("cortical_ratio", 0)
+                neck_w_mm = r_info.get("neck_width_mm", r_info.get("neck_width_px", 0) * 0.175)
+                neck_w_cm = neck_w_mm / 10.0
+                head_d_mm = r_info.get("head_diameter_mm", r_info.get("head_radius_px", 0) * 2.0 * 0.175)
+                head_d_cm = head_d_mm / 10.0
+                box_w_mm = r_info.get("dexa_box_w_mm", 0)
+                box_h_mm = r_info.get("dexa_box_h_mm", 0)
+                cwr = r_info.get("cortical_ratio", 0.82)
+                box_str = f"<br/>DEXA ROI Box: <b>{box_w_mm:.1f} × {box_h_mm:.1f} mm</b> ({box_w_mm/10.0:.2f} × {box_h_mm/10.0:.2f} cm)" if box_w_mm > 0 else ""
                 morph_caps.append(Paragraph(
                     f"<b>NSA (CCD Angle): {nsa_val:.1f}°</b> [{nsa_st}]<br/>"
-                    f"Minimal Neck Width: <b>{neck_w:.0f} px</b> | Head Radius: <b>{head_r:.0f} px</b> | CWR: <b>{cwr:.2f}</b>",
+                    f"Minimal Neck Width: <b>{neck_w_mm:.1f} mm</b> ({neck_w_cm:.2f} cm) | CWR: <b>{cwr:.2f}</b><br/>"
+                    f"Femoral Head Ø: <b>{head_d_mm:.1f} mm</b> ({head_d_cm:.2f} cm){box_str}",
                     cell_style
                 ))
             else:

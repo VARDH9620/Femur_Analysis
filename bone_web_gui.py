@@ -268,6 +268,37 @@ with st.sidebar:
     enable_tta = st.checkbox("Test-Time Augmentation (TTA)", value=True,
                              help="Multi-angle averaging for noise elimination and smoother anatomical contours.")
 
+    st.markdown("#### 📏 Physical Scale & Calibration")
+    calib_preset = st.selectbox(
+        "Detector Calibration Preset:",
+        [
+            "Standard Digital X-Ray (0.175 mm/px)",
+            "High-Resolution Detector (0.140 mm/px)",
+            "Computed Radiography (CR 0.200 mm/px)",
+            "Anatomical Auto-Scale (Femoral Head Ø 46mm)",
+            "Custom Pixel Spacing"
+        ],
+        index=0,
+        help="Converts pixel distances into millimeter (mm) and centimeter (cm) measurements for orthopedic planning."
+    )
+    if calib_preset == "Custom Pixel Spacing":
+        pixel_spacing = st.slider("Pixel Pitch (mm/px)", min_value=0.08, max_value=0.35, value=0.175, step=0.005)
+    elif "0.140" in calib_preset:
+        pixel_spacing = 0.140
+    elif "0.200" in calib_preset:
+        pixel_spacing = 0.200
+    elif "Anatomical" in calib_preset:
+        pixel_spacing = "auto"
+    else:
+        pixel_spacing = 0.175
+
+    unit_display = st.radio(
+        "Measurement Unit Format:",
+        ["Millimeters (mm)", "Centimeters (cm)", "Dual Format (mm & cm)"],
+        index=2,
+        help="Choose whether to report morphometry in millimeters, centimeters, or both."
+    )
+
     st.divider()
     with st.expander("📊 Held-Out Test Benchmark (Dice & IoU)", expanded=False):
         st.caption("Evaluate 2D U-Net segmentation performance on held-out test cohort.")
@@ -449,8 +480,8 @@ if img_gray is not None:
         else:
             stats[cname] = {"present": False, "area": 0, "pct_of_bone": 0, "bbox": "-"}
 
-    # Add-on 1: Extract Proximal Femur ROIs
-    femur_rois = extract_proximal_femur_rois(orig_bgr, multi_mask)
+    # Add-on 1: Extract Proximal Femur ROIs (with physical scale calibration)
+    femur_rois = extract_proximal_femur_rois(orig_bgr, multi_mask, pixel_spacing_mm=pixel_spacing)
 
     # Add-on 2: Automated AI QA Supervisor
     qa_results = evaluate_ai_qa_supervisor(stats, (h, w), multi_mask, bone_pct)
@@ -534,24 +565,55 @@ if img_gray is not None:
     st.markdown("#### 📐 2. Orthopedic Morphometry & CCD Angle Calculation (NSA & DEXA Box)")
     st.caption("Quantitative geometric axis analysis: 🟡 Cortical Contour | 🔷 Cyan Neck & Shaft Axes | 🔷 DEXA Isthmus Box | ⚪ Center of Rotation")
 
+    def format_dim(mm_val, mode):
+        if mm_val is None:
+            return "N/A"
+        cm_val = mm_val / 10.0
+        if mode == "Millimeters (mm)":
+            return f"{mm_val:.1f} mm"
+        elif mode == "Centimeters (cm)":
+            return f"{cm_val:.2f} cm"
+        else:
+            return f"{mm_val:.1f} mm ({cm_val:.2f} cm)"
+
+    def format_box_dim(w_mm, h_mm, mode):
+        if w_mm is None or h_mm is None:
+            return "N/A"
+        w_cm = w_mm / 10.0
+        h_cm = h_mm / 10.0
+        if mode == "Millimeters (mm)":
+            return f"{w_mm:.1f} × {h_mm:.1f} mm"
+        elif mode == "Centimeters (cm)":
+            return f"{w_cm:.2f} × {h_cm:.2f} cm"
+        else:
+            return f"{w_mm:.1f}×{h_mm:.1f} mm ({w_cm:.2f}×{h_cm:.2f} cm)"
+
     morph_c1, morph_c2 = st.columns(2)
     with morph_c1:
         st.markdown("##### 📐 Right Femur Orthopedic Morphometry & NSA Angle")
         if r_roi.get("present") and "morphometry_overlay_bgr" in r_roi:
             st.image(cv2.cvtColor(r_roi["morphometry_overlay_bgr"], cv2.COLOR_BGR2RGB), use_container_width=True)
             
-            # Clinical Morphometric Scorecards
+            # Clinical Morphometric Scorecards (Physical Dimensions in mm / cm)
             if r_roi.get("nsa_deg") is not None:
                 m_c1, m_c2, m_c3 = st.columns(3)
                 with m_c1:
                     st.metric("Neck-Shaft Angle (NSA)", f"{r_roi['nsa_deg']:.1f}°")
                     st.caption(f"**Classification:** {r_roi.get('nsa_status', 'N/A')}")
                 with m_c2:
-                    st.metric("Minimal Neck Width", f"{r_roi.get('neck_width_px', 0):.0f} px")
-                    st.caption("DEXA Neck Isthmus")
+                    st.metric("Minimal Neck Width", format_dim(r_roi.get("neck_width_mm"), unit_display))
+                    st.caption(f"Isthmus ({r_roi.get('neck_width_px', 0):.0f} px)")
                 with m_c3:
-                    st.metric("Head Radius", f"{r_roi.get('head_radius_px', 0):.0f} px")
-                    st.caption(f"**CWR:** {r_roi.get('cortical_ratio', 0.82):.2f}")
+                    st.metric("Femoral Head Ø", format_dim(r_roi.get("head_diameter_mm"), unit_display))
+                    st.caption(f"Radius: {format_dim(r_roi.get('head_radius_mm'), unit_display)} | CWR: {r_roi.get('cortical_ratio', 0.82):.2f}")
+
+                st.markdown(
+                    f"<div style='background-color: var(--secondary-background-color); border: 1.5px solid #0284C7; border-radius: 6px; padding: 6px 12px; margin-top: 4px; margin-bottom: 8px; font-size: 0.88rem;'>"
+                    f"🔷 <b>DEXA Neck ROI Box:</b> {format_box_dim(r_roi.get('dexa_box_w_mm'), r_roi.get('dexa_box_h_mm'), unit_display)} &nbsp;|&nbsp; "
+                    f"<b>Calibration Scale:</b> {r_roi.get('pixel_spacing_mm', 0.175):.3f} mm/px"
+                    f"</div>",
+                    unsafe_allow_html=True
+                )
 
             _, r_png = cv2.imencode(".png", r_roi["crop_bgr"])
             st.download_button("📥 Export Right Femur Crop (PNG)", data=r_png.tobytes(), file_name=f"{case_id}_femur_right.png", mime="image/png", use_container_width=True)
@@ -563,18 +625,26 @@ if img_gray is not None:
         if l_roi.get("present") and "morphometry_overlay_bgr" in l_roi:
             st.image(cv2.cvtColor(l_roi["morphometry_overlay_bgr"], cv2.COLOR_BGR2RGB), use_container_width=True)
             
-            # Clinical Morphometric Scorecards
+            # Clinical Morphometric Scorecards (Physical Dimensions in mm / cm)
             if l_roi.get("nsa_deg") is not None:
                 m_c1, m_c2, m_c3 = st.columns(3)
                 with m_c1:
                     st.metric("Neck-Shaft Angle (NSA)", f"{l_roi['nsa_deg']:.1f}°")
                     st.caption(f"**Classification:** {l_roi.get('nsa_status', 'N/A')}")
                 with m_c2:
-                    st.metric("Minimal Neck Width", f"{l_roi.get('neck_width_px', 0):.0f} px")
-                    st.caption("DEXA Neck Isthmus")
+                    st.metric("Minimal Neck Width", format_dim(l_roi.get("neck_width_mm"), unit_display))
+                    st.caption(f"Isthmus ({l_roi.get('neck_width_px', 0):.0f} px)")
                 with m_c3:
-                    st.metric("Head Radius", f"{l_roi.get('head_radius_px', 0):.0f} px")
-                    st.caption(f"**CWR:** {l_roi.get('cortical_ratio', 0.82):.2f}")
+                    st.metric("Femoral Head Ø", format_dim(l_roi.get("head_diameter_mm"), unit_display))
+                    st.caption(f"Radius: {format_dim(l_roi.get('head_radius_mm'), unit_display)} | CWR: {l_roi.get('cortical_ratio', 0.82):.2f}")
+
+                st.markdown(
+                    f"<div style='background-color: var(--secondary-background-color); border: 1.5px solid #0284C7; border-radius: 6px; padding: 6px 12px; margin-top: 4px; margin-bottom: 8px; font-size: 0.88rem;'>"
+                    f"🔷 <b>DEXA Neck ROI Box:</b> {format_box_dim(l_roi.get('dexa_box_w_mm'), l_roi.get('dexa_box_h_mm'), unit_display)} &nbsp;|&nbsp; "
+                    f"<b>Calibration Scale:</b> {l_roi.get('pixel_spacing_mm', 0.175):.3f} mm/px"
+                    f"</div>",
+                    unsafe_allow_html=True
+                )
 
             _, l_png = cv2.imencode(".png", l_roi["crop_bgr"])
             st.download_button("📥 Export Left Femur Crop (PNG)", data=l_png.tobytes(), file_name=f"{case_id}_femur_left.png", mime="image/png", use_container_width=True)
