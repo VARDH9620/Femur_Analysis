@@ -246,40 +246,79 @@ def extract_proximal_femur_rois(
 ) -> Dict[str, dict]:
     """
     Extracts side-specific Left and Right Proximal Femur Regions of Interest (ROIs).
-    Returns cropped raw radiograph, high-contrast contour overlay, bounding boxes, and metrics.
+    Applies strict hemilateral hemisphere masking and largest-connected-component isolation
+    to guarantee clean, side-specific anatomical bounding boxes without cross-pelvic contamination.
     """
     h, w = img_bgr.shape[:2]
     rois = {"Left": {"present": False}, "Right": {"present": False}}
 
     configs = [
-        ("Left", [3, 5, 11, 1], (30, 144, 255)),    # FemurL, GT_L, LT_L, AcetabulumL (Dodger Blue)
-        ("Right", [4, 6, 12, 2], (0, 191, 255)),    # FemurR, GT_R, LT_R, AcetabulumR (Deep Sky Blue)
+        # (Side, Class IDs [Femur, GT, LT, Acetabulum], Hemisphere Constraint [min_x_ratio, max_x_ratio], Fallback Color)
+        # Note: Patient's Right is on the Left side of AP radiograph (x < 0.55*w)
+        #       Patient's Left is on the Right side of AP radiograph (x > 0.45*w)
+        ("Right", [4, 6, 12, 2], (0.0, 0.55), (0, 191, 255)),
+        ("Left", [3, 5, 11, 1], (0.45, 1.0), (30, 144, 255)),
     ]
 
-    for side, class_ids, base_color in configs:
-        # Union mask of proximal femur + trochanters
-        femur_main = multi_mask == class_ids[0]
-        complex_mask = np.isin(multi_mask, class_ids[:3]) # Femur + Trochanters
+    for side, class_ids, (min_xr, max_xr), base_color in configs:
+        # Isolate femur complex within the correct anatomical hemisphere
+        hemi_mask = np.isin(multi_mask, class_ids).astype(np.uint8)
 
-        if not np.any(femur_main) and not np.any(complex_mask):
+        # Zero out pixels outside the expected anatomical hemisphere
+        min_x_px = int(w * min_xr)
+        max_x_px = int(w * max_xr)
+        hemi_mask[:, :min_x_px] = 0
+        hemi_mask[:, max_x_px:] = 0
+
+        # Find connected components to select the primary proximal femur body
+        num_c, comp_lbl, comp_stats, _ = cv2.connectedComponentsWithStats(hemi_mask, connectivity=8)
+        if num_c <= 1:
             continue
 
-        target_mask = complex_mask if np.any(complex_mask) else femur_main
-        x, y, bw, bh = cv2.boundingRect(target_mask.astype(np.uint8))
+        # Primary component is the largest one in this hemisphere
+        largest_idx = np.argmax(comp_stats[1:, cv2.CC_STAT_AREA]) + 1
+        prim_area = comp_stats[largest_idx, cv2.CC_STAT_AREA]
 
-        if bw < 5 or bh < 5:
+        if prim_area < (h * w * 0.002):
             continue
 
-        # Add anatomical padding
+        # Include adjacent primary femur structures (e.g. head, neck, trochanters) within the local bounding area
+        x = comp_stats[largest_idx, cv2.CC_STAT_LEFT]
+        y = comp_stats[largest_idx, cv2.CC_STAT_TOP]
+        bw = comp_stats[largest_idx, cv2.CC_STAT_WIDTH]
+        bh = comp_stats[largest_idx, cv2.CC_STAT_HEIGHT]
+
+        # Union any other significant component of this femur within the hemisphere (e.g. adjacent trochanter)
+        local_mask = np.zeros_like(hemi_mask)
+        for i in range(1, num_c):
+            if comp_stats[i, cv2.CC_STAT_AREA] >= prim_area * 0.04:
+                ci_x = comp_stats[i, cv2.CC_STAT_LEFT]
+                ci_y = comp_stats[i, cv2.CC_STAT_TOP]
+                if abs(ci_x - x) < bw + 60 and abs(ci_y - y) < bh + 60:
+                    local_mask[comp_lbl == i] = 1
+
+        # Recompute bounding box on the unified local femur complex
+        x, y, bw, bh = cv2.boundingRect(local_mask)
+
+        # Apply anatomical padding
         pad_x = int(bw * padding_ratio)
         pad_y = int(bh * padding_ratio)
+
         x0 = max(0, x - pad_x)
         y0 = max(0, y - pad_y)
         x1 = min(w, x + bw + pad_x)
         y1 = min(h, y + bh + pad_y)
 
+        # Clamp x boundaries to avoid crossing the pelvic midline
+        if side == "Right":
+            x1 = min(x1, int(w * 0.58))
+        else:
+            x0 = max(x0, int(w * 0.42))
+
         crop_bgr = img_bgr[y0:y1, x0:x1].copy()
-        crop_multi = multi_mask[y0:y1, x0:x1]
+        crop_multi = multi_mask[y0:y1, x0:x1].copy()
+        # Zero out non-target bone classes from other structures in this crop
+        crop_multi[~np.isin(crop_multi, class_ids)] = 0
 
         # Build high-resolution color overlay
         crop_overlay = crop_bgr.copy()
@@ -294,8 +333,8 @@ def extract_proximal_femur_rois(
         has_bone = np.isin(crop_multi, class_ids)
         if np.any(has_bone):
             crop_overlay[has_bone] = cv2.addWeighted(
-                crop_bgr[has_bone], 0.65,
-                color_layer[has_bone], 0.35, 0
+                crop_bgr[has_bone], 0.60,
+                color_layer[has_bone], 0.40, 0
             )
 
         # Draw crisp anatomical contour boundaries
@@ -312,9 +351,9 @@ def extract_proximal_femur_rois(
             "present": True,
             "crop_bgr": crop_bgr,
             "overlay_bgr": crop_overlay,
-            "bbox": (x0, y0, x1 - x0, y1 - y0),
-            "width_px": x1 - x0,
-            "height_px": y1 - y0,
+            "bbox": (int(x0), int(y0), int(x1 - x0), int(y1 - y0)),
+            "width_px": int(x1 - x0),
+            "height_px": int(y1 - y0),
             "femur_area": femur_px,
             "has_greater_trochanter": has_gt,
             "has_lesser_trochanter": has_lt,

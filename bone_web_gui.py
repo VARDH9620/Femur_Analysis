@@ -407,18 +407,7 @@ if img_gray is not None:
 
     roi_c1, roi_c2 = st.columns(2)
     with roi_c1:
-        st.markdown("##### 🦴 Left Proximal Femur (ROI Crop)")
-        l_roi = femur_rois.get("Left", {})
-        if l_roi.get("present"):
-            st.image(cv2.cvtColor(l_roi["overlay_bgr"], cv2.COLOR_BGR2RGB), use_container_width=True)
-            st.caption(f"**Bounding Box:** {l_roi['bbox']} | **Dimensions:** {l_roi['width_px']} × {l_roi['height_px']} px | **Femur Area:** {l_roi['femur_area']:,} px")
-            _, l_png = cv2.imencode(".png", l_roi["crop_bgr"])
-            st.download_button("📥 Export Left Femur Crop (PNG)", data=l_png.tobytes(), file_name=f"{case_id}_femur_left.png", mime="image/png", use_container_width=True)
-        else:
-            st.info("Left proximal femur not identified in field of view.")
-
-    with roi_c2:
-        st.markdown("##### 🦴 Right Proximal Femur (ROI Crop)")
+        st.markdown("##### 🦴 Right Proximal Femur (Radiograph Left / Marker 'R')")
         r_roi = femur_rois.get("Right", {})
         if r_roi.get("present"):
             st.image(cv2.cvtColor(r_roi["overlay_bgr"], cv2.COLOR_BGR2RGB), use_container_width=True)
@@ -427,6 +416,17 @@ if img_gray is not None:
             st.download_button("📥 Export Right Femur Crop (PNG)", data=r_png.tobytes(), file_name=f"{case_id}_femur_right.png", mime="image/png", use_container_width=True)
         else:
             st.info("Right proximal femur not identified in field of view.")
+
+    with roi_c2:
+        st.markdown("##### 🦴 Left Proximal Femur (Radiograph Right)")
+        l_roi = femur_rois.get("Left", {})
+        if l_roi.get("present"):
+            st.image(cv2.cvtColor(l_roi["overlay_bgr"], cv2.COLOR_BGR2RGB), use_container_width=True)
+            st.caption(f"**Bounding Box:** {l_roi['bbox']} | **Dimensions:** {l_roi['width_px']} × {l_roi['height_px']} px | **Femur Area:** {l_roi['femur_area']:,} px")
+            _, l_png = cv2.imencode(".png", l_roi["crop_bgr"])
+            st.download_button("📥 Export Left Femur Crop (PNG)", data=l_png.tobytes(), file_name=f"{case_id}_femur_left.png", mime="image/png", use_container_width=True)
+        else:
+            st.info("Left proximal femur not identified in field of view.")
 
     # ---------------- ADD-ON 2: AI QUALITY ASSURANCE SUPERVISOR ----------------
     st.divider()
