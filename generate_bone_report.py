@@ -310,11 +310,13 @@ def generate_pdf_report(
         roi_cells = []
         for side in ["Left", "Right"]:
             r_info = femur_rois.get(side, {})
-            if r_info.get("present") and "overlay_bgr" in r_info:
+            img_data = r_info.get("morphometry_overlay_bgr", r_info.get("overlay_bgr"))
+            if r_info.get("present") and img_data is not None:
                 tmp_roi = os.path.join(temp_dir, f"roi_{side}.jpg")
-                cv2.imwrite(tmp_roi, r_info["overlay_bgr"])
+                cv2.imwrite(tmp_roi, img_data)
                 img_flow = RLImage(tmp_roi, width=2.8 * inch, height=2.2 * inch)
-                cap = Paragraph(f"<b>{side} Proximal Femur Crop</b><br/>Dimensions: {r_info.get('width_px')}×{r_info.get('height_px')} px | Area: {r_info.get('femur_area', 0):,} px", cell_style)
+                nsa_str = f"NSA: <b>{r_info.get('nsa_deg', 0):.1f}°</b> ({r_info.get('nsa_status', 'N/A')})" if r_info.get('nsa_deg') is not None else ""
+                cap = Paragraph(f"<b>{side} Femur Orthopedic Morphometry</b><br/>{nsa_str}<br/>Dimensions: {r_info.get('width_px')}×{r_info.get('height_px')} px | Neck: {r_info.get('neck_width_px', 0):.0f} px", cell_style)
                 roi_cells.append([img_flow, cap])
             else:
                 roi_cells.append([Paragraph(f"<i>{side} Femur ROI Not Visualized</i>", cell_style)])

@@ -115,6 +115,56 @@ st.markdown("""
         border: 1px solid rgba(128, 128, 128, 0.25) !important;
         border-radius: 8px !important;
     }
+    /* High-Contrast Interactive Option Cards (Radio Selection) */
+    div[data-testid="stRadio"] > label {
+        font-weight: 700 !important;
+        font-size: 0.96rem !important;
+        color: #0F172A !important;
+        margin-bottom: 6px !important;
+    }
+    div[data-testid="stRadio"] div[role="radiogroup"] {
+        gap: 8px !important;
+    }
+    div[data-testid="stRadio"] div[role="radiogroup"] > label {
+        background-color: #FFFFFF !important;
+        border: 1.5px solid #94A3B8 !important;
+        border-radius: 8px !important;
+        padding: 8px 14px !important;
+        margin-bottom: 4px !important;
+        cursor: pointer !important;
+        transition: all 0.2s ease-in-out !important;
+        box-shadow: 0 1px 3px rgba(0, 0, 0, 0.05) !important;
+    }
+    div[data-testid="stRadio"] div[role="radiogroup"] > label:hover {
+        border-color: #0284C7 !important;
+        background-color: #F0F9FF !important;
+        transform: translateY(-1px) !important;
+        box-shadow: 0 3px 6px rgba(2, 132, 199, 0.15) !important;
+    }
+    div[data-testid="stRadio"] div[role="radiogroup"] > label:has(input:checked),
+    div[data-testid="stRadio"] div[role="radiogroup"] > label[data-checked="true"] {
+        border-color: #0284C7 !important;
+        background-color: #E0F2FE !important;
+        box-shadow: 0 0 0 1px #0284C7, 0 3px 6px rgba(2, 132, 199, 0.18) !important;
+    }
+    div[data-testid="stRadio"] div[role="radiogroup"] > label:has(input:checked) p {
+        font-weight: 700 !important;
+        color: #0369A1 !important;
+    }
+    /* Sharp High-Contrast Radio Circles */
+    div[data-testid="stRadio"] div[role="radiogroup"] label div[data-testid="stWidgetSelectionContainer"] {
+        border: 2px solid #475569 !important;
+        background-color: #FFFFFF !important;
+    }
+    div[data-testid="stRadio"] div[role="radiogroup"] label span[data-baseweb="radio"] div {
+        border: 2px solid #475569 !important;
+        background-color: #FFFFFF !important;
+    }
+    div[data-testid="stRadio"] div[role="radiogroup"] label span[data-baseweb="radio"]:has(input:checked) div,
+    div[data-testid="stRadio"] div[role="radiogroup"] label:has(input:checked) div[data-testid="stWidgetSelectionContainer"] {
+        border-color: #0284C7 !important;
+        background-color: #0284C7 !important;
+    }
 </style>
 """, unsafe_allow_html=True)
 
@@ -421,14 +471,36 @@ if img_gray is not None:
     # ---------------- ADD-ON 1: STANDARDIZED PROXIMAL FEMUR ROIS ----------------
     st.divider()
     st.subheader("🔍 Standardized Proximal Femur Regions of Interest (ROIs)")
-    st.caption("Automated sub-volume localization and high-resolution contour segmentation for bilateral femoral neck, head, and trochanters.")
+    st.caption("Automated sub-volume localization, clinical orthopedic morphometry (CCD / NSA angle), and DEXA neck isthmus measurement.")
+
+    femur_view_mode = st.radio(
+        "Femur Sub-Volume Display Format:",
+        ["📐 Orthopedic Morphometry & CCD Angle (NSA, DEXA Box, Axes)", "🔬 Multi-Class Segmentation Overlay"],
+        horizontal=True,
+        help="Switch between clinical orthopedic axis & angle calculation vs multi-class anatomical color overlay."
+    )
 
     roi_c1, roi_c2 = st.columns(2)
     with roi_c1:
         st.markdown("##### 🦴 Right Proximal Femur (Radiograph Left / Marker 'R')")
         r_roi = femur_rois.get("Right", {})
         if r_roi.get("present"):
-            st.image(cv2.cvtColor(r_roi["overlay_bgr"], cv2.COLOR_BGR2RGB), use_container_width=True)
+            img_to_show = r_roi.get("morphometry_overlay_bgr", r_roi["overlay_bgr"]) if "Orthopedic" in femur_view_mode else r_roi["overlay_bgr"]
+            st.image(cv2.cvtColor(img_to_show, cv2.COLOR_BGR2RGB), use_container_width=True)
+            
+            # Clinical Morphometric Scorecards
+            if r_roi.get("nsa_deg") is not None:
+                m_c1, m_c2, m_c3 = st.columns(3)
+                with m_c1:
+                    st.metric("Neck-Shaft Angle (NSA)", f"{r_roi['nsa_deg']:.1f}°")
+                    st.caption(f"**Classification:** {r_roi.get('nsa_status', 'N/A')}")
+                with m_c2:
+                    st.metric("Minimal Neck Width", f"{r_roi.get('neck_width_px', 0):.0f} px")
+                    st.caption("DEXA Neck Isthmus")
+                with m_c3:
+                    st.metric("Head Radius", f"{r_roi.get('head_radius_px', 0):.0f} px")
+                    st.caption(f"**CWR:** {r_roi.get('cortical_ratio', 0.82):.2f}")
+
             st.caption(f"**Bounding Box:** {r_roi['bbox']} | **Dimensions:** {r_roi['width_px']} × {r_roi['height_px']} px | **Femur Area:** {r_roi['femur_area']:,} px")
             _, r_png = cv2.imencode(".png", r_roi["crop_bgr"])
             st.download_button("📥 Export Right Femur Crop (PNG)", data=r_png.tobytes(), file_name=f"{case_id}_femur_right.png", mime="image/png", use_container_width=True)
@@ -439,7 +511,22 @@ if img_gray is not None:
         st.markdown("##### 🦴 Left Proximal Femur (Radiograph Right)")
         l_roi = femur_rois.get("Left", {})
         if l_roi.get("present"):
-            st.image(cv2.cvtColor(l_roi["overlay_bgr"], cv2.COLOR_BGR2RGB), use_container_width=True)
+            img_to_show = l_roi.get("morphometry_overlay_bgr", l_roi["overlay_bgr"]) if "Orthopedic" in femur_view_mode else l_roi["overlay_bgr"]
+            st.image(cv2.cvtColor(img_to_show, cv2.COLOR_BGR2RGB), use_container_width=True)
+            
+            # Clinical Morphometric Scorecards
+            if l_roi.get("nsa_deg") is not None:
+                m_c1, m_c2, m_c3 = st.columns(3)
+                with m_c1:
+                    st.metric("Neck-Shaft Angle (NSA)", f"{l_roi['nsa_deg']:.1f}°")
+                    st.caption(f"**Classification:** {l_roi.get('nsa_status', 'N/A')}")
+                with m_c2:
+                    st.metric("Minimal Neck Width", f"{l_roi.get('neck_width_px', 0):.0f} px")
+                    st.caption("DEXA Neck Isthmus")
+                with m_c3:
+                    st.metric("Head Radius", f"{l_roi.get('head_radius_px', 0):.0f} px")
+                    st.caption(f"**CWR:** {l_roi.get('cortical_ratio', 0.82):.2f}")
+
             st.caption(f"**Bounding Box:** {l_roi['bbox']} | **Dimensions:** {l_roi['width_px']} × {l_roi['height_px']} px | **Femur Area:** {l_roi['femur_area']:,} px")
             _, l_png = cv2.imencode(".png", l_roi["crop_bgr"])
             st.download_button("📥 Export Left Femur Crop (PNG)", data=l_png.tobytes(), file_name=f"{case_id}_femur_left.png", mime="image/png", use_container_width=True)

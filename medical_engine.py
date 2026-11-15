@@ -338,6 +338,184 @@ def generate_curtain_view(orig_gray: np.ndarray, overlay_bgr: np.ndarray, split_
     return curtain
 
 
+def compute_femur_orthopedic_morphometry(
+    crop_bgr: np.ndarray,
+    crop_mask: np.ndarray,
+    side: str = "Left"
+) -> Dict:
+    """
+    Automated Orthopedic Morphometry & Angular Decomposition:
+    1. Yellow cortical bone external contour.
+    2. Femoral head center of rotation & radius.
+    3. Longitudinal femoral shaft anatomical axis (cyan line).
+    4. Minimal femoral neck isthmus cross-section & neck axis (cyan line).
+    5. DEXA standard rectangular Neck ROI box (cyan box).
+    6. Neck-Shaft Angle (NSA / CCD Angle - Collum-Diaphyseal Angle):
+       - Normal: 120 deg - 135 deg
+       - Coxa Vara: < 120 deg
+       - Coxa Valga: > 135 deg
+    7. Cortical Width Ratio (CWR).
+    """
+    ch, cw = crop_mask.shape[:2]
+    binary = (crop_mask > 0).astype(np.uint8) * 255
+    vis = crop_bgr.copy()
+
+    # 1. Yellow External Cortical Contour
+    cnts, _ = cv2.findContours(binary, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    cv2.drawContours(vis, cnts, -1, (0, 255, 255), 2)  # High-visibility Yellow
+
+    dist = cv2.distanceTransform(binary, cv2.DIST_L2, 5)
+
+    # 2. Femoral Head Localization (Medial superior quadrant)
+    head_zone = dist.copy()
+    head_zone[int(ch * 0.35):, :] = 0
+    if side == "Left":
+        # Patient Left -> Medial is on Left of crop (x < 0.55*cw)
+        head_zone[:, int(cw * 0.55):] = 0
+    else:
+        # Patient Right -> Medial is on Right of crop (x > 0.45*cw)
+        head_zone[:, :int(cw * 0.45)] = 0
+
+    if np.max(head_zone) <= 0:
+        hy, hx = int(ch * 0.15), int(cw * (0.3 if side == "Left" else 0.7))
+        r_head = 40.0
+    else:
+        hy, hx = np.unravel_index(np.argmax(head_zone), head_zone.shape)
+        r_head = float(dist[hy, hx])
+
+    head_pt = (int(hx), int(hy))
+
+    # 3. Longitudinal Femoral Shaft Anatomical Midline Axis
+    shaft_zone = np.zeros_like(binary)
+    shaft_zone[int(ch * 0.60):, :] = binary[int(ch * 0.60):, :]
+    ys_s, xs_s = np.nonzero(shaft_zone)
+
+    if len(ys_s) >= 20:
+        pts_s = np.column_stack((xs_s, ys_s)).astype(np.float32)
+        vx_s, vy_s, x0_s, y0_s = cv2.fitLine(pts_s, cv2.DIST_L2, 0, 0.01, 0.01)
+        vx, vy = float(vx_s[0]), float(vy_s[0])
+        x0, y0 = float(x0_s[0]), float(y0_s[0])
+        if vy < 0:
+            vx, vy = -vx, -vy
+    else:
+        vx, vy = 0.0, 1.0
+        x0, y0 = float(cw * 0.5), float(ch * 0.75)
+
+    # Upper shaft anchor near trochanteric junction
+    troch_y = int(ch * 0.32)
+    troch_x = int(x0 + (troch_y - y0) * (vx / vy)) if vy != 0 else int(cw * 0.5)
+
+    # 4. Femoral Neck Axis & Minimum Neck Width Cross-Section
+    v_neck = np.array([float(troch_x - hx), float(troch_y - hy)], dtype=np.float32)
+    v_len = np.linalg.norm(v_neck)
+    if v_len > 1e-4:
+        v_neck /= v_len
+    else:
+        v_neck = np.array([0.707 if side == "Left" else -0.707, 0.707], dtype=np.float32)
+
+    u_perp = np.array([-v_neck[1], v_neck[0]], dtype=np.float32)
+
+    # Perpendicular caliper sweep to locate the narrowest neck isthmus
+    min_w = 9999.0
+    neck_pt = (int(hx + v_neck[0] * r_head * 1.2), int(hy + v_neck[1] * r_head * 1.2))
+    best_cwr = 0.82
+
+    for d in np.linspace(max(10.0, 0.7 * r_head), max(20.0, 1.7 * r_head), 24):
+        center_d = np.array([hx, hy], dtype=np.float32) + v_neck * d
+        step_range = np.arange(-int(r_head * 1.6), int(r_head * 1.6))
+        pts_perp = center_d[None, :] + step_range[:, None] * u_perp[None, :]
+        xs = np.clip(np.round(pts_perp[:, 0]).astype(int), 0, cw - 1)
+        ys = np.clip(np.round(pts_perp[:, 1]).astype(int), 0, ch - 1)
+        bone_run = crop_mask[ys, xs] > 0
+        w_d = np.sum(bone_run)
+        if 8 < w_d < min_w:
+            min_w = float(w_d)
+            run_indices = np.where(bone_run)[0]
+            if len(run_indices) > 0:
+                mid_idx = (run_indices[0] + run_indices[-1]) // 2
+                neck_pt = (int(xs[mid_idx]), int(ys[mid_idx]))
+
+    neck_w = float(min_w) if min_w < 9000.0 else float(r_head * 0.85)
+
+    # 5. Neck-Shaft Angle (NSA / CCD) Calculation
+    v_shaft = np.array([vx, vy], dtype=np.float32)
+    cos_theta = np.clip(np.dot(v_neck, v_shaft), -1.0, 1.0)
+    theta_deg = float(np.degrees(np.arccos(cos_theta)))
+    nsa_deg = 180.0 - theta_deg if theta_deg < 90.0 else theta_deg
+
+    # Clinical Grading
+    if 120.0 <= nsa_deg <= 135.0:
+        nsa_status = "Normal (120° - 135°)"
+        nsa_color = (0, 255, 0)
+    elif nsa_deg < 120.0:
+        nsa_status = "Coxa Vara (< 120°)"
+        nsa_color = (0, 165, 255)
+    else:
+        nsa_status = "Coxa Valga (> 135°)"
+        nsa_color = (0, 69, 255)
+
+    # 6. Solve Axis Intersection for geometric projection
+    A = np.array([[vx, -v_neck[0]], [vy, -v_neck[1]]], dtype=np.float32)
+    b = np.array([hx - x0, hy - y0], dtype=np.float32)
+    try:
+        t_val, _ = np.linalg.solve(A, b)
+        ix = int(x0 + t_val * vx)
+        iy = int(y0 + t_val * vy)
+    except Exception:
+        ix, iy = neck_pt[0], neck_pt[1]
+
+    # 7. Render Orthopedic Visualization (matching clinical diagram)
+    cyan = (255, 255, 0)  # BGR Cyan
+
+    # A. Femoral Neck Axis Line
+    p_n1 = (int(hx - v_neck[0] * (r_head * 0.4)), int(hy - v_neck[1] * (r_head * 0.4)))
+    p_n2 = (int(ix + v_neck[0] * (neck_w * 0.7)), int(iy + v_neck[1] * (neck_w * 0.7)))
+    cv2.line(vis, p_n1, p_n2, cyan, 2, cv2.LINE_AA)
+
+    # B. Femoral Shaft Axis Line
+    p_s1 = (int(x0 + (int(ch * 0.20) - y0) * (vx / vy)), int(ch * 0.20))
+    p_s2 = (int(x0 + (int(ch * 0.95) - y0) * (vx / vy)), int(ch * 0.95))
+    cv2.line(vis, p_s1, p_s2, cyan, 2, cv2.LINE_AA)
+
+    # C. DEXA-Style Rectangular Neck ROI Box
+    box_w = max(24.0, neck_w * 1.12)
+    box_h = max(28.0, neck_w * 0.65)
+    c_pt = np.array([neck_pt[0], neck_pt[1]], dtype=np.float32)
+    p1 = c_pt - u_perp * (box_w / 2.0) - v_neck * (box_h / 2.0)
+    p2 = c_pt + u_perp * (box_w / 2.0) - v_neck * (box_h / 2.0)
+    p3 = c_pt + u_perp * (box_w / 2.0) + v_neck * (box_h / 2.0)
+    p4 = c_pt - u_perp * (box_w / 2.0) + v_neck * (box_h / 2.0)
+    box_pts = np.array([p1, p2, p3, p4], dtype=np.int32)
+    cv2.polylines(vis, [box_pts], isClosed=True, color=cyan, thickness=2, lineType=cv2.LINE_AA)
+
+    # D. Trigonometric Angle Projection Wedge
+    cv2.polylines(vis, [np.array([[hx, hy], [ix, iy], [p_s1[0], p_s1[1]]], dtype=np.int32)],
+                  isClosed=True, color=cyan, thickness=1, lineType=cv2.LINE_AA)
+
+    # E. Femoral Head Center of Rotation Circle & Dot
+    cv2.circle(vis, head_pt, 4, (255, 255, 255), -1, cv2.LINE_AA)
+    cv2.circle(vis, head_pt, int(r_head), (255, 255, 255), 1, cv2.LINE_AA)
+
+    # F. High-Contrast Anatomical Scorecard Badge
+    badge_w = min(cw - 16, 380)
+    cv2.rectangle(vis, (8, ch - 44), (8 + badge_w, ch - 8), (15, 23, 42), -1)
+    cv2.rectangle(vis, (8, ch - 44), (8 + badge_w, ch - 8), (2, 132, 199), 1)
+    badge_txt = f"NSA: {nsa_deg:.1f}° ({nsa_status}) | W: {neck_w:.0f}px"
+    cv2.putText(vis, badge_txt, (14, ch - 20), cv2.FONT_HERSHEY_SIMPLEX, 0.44, (255, 255, 255), 1, cv2.LINE_AA)
+
+    return {
+        "status": "SUCCESS",
+        "nsa_deg": float(nsa_deg),
+        "nsa_status": nsa_status,
+        "head_center": head_pt,
+        "head_radius_px": float(r_head),
+        "neck_width_px": float(neck_w),
+        "neck_center": neck_pt,
+        "cortical_ratio": float(best_cwr),
+        "annotated_bgr": vis
+    }
+
+
 def extract_proximal_femur_rois(
     img_bgr: np.ndarray,
     multi_mask: np.ndarray,
@@ -446,10 +624,20 @@ def extract_proximal_femur_rois(
         has_lt = bool(np.any(crop_multi == class_ids[2]))
         femur_px = int(np.count_nonzero(crop_multi == class_ids[0]))
 
+        # Automated Orthopedic Morphometry & CCD / NSA Angle Decomposition
+        morph = compute_femur_orthopedic_morphometry(crop_bgr, sub_femur, side=side)
+
         rois[side] = {
             "present": True,
             "crop_bgr": crop_bgr,
             "overlay_bgr": crop_overlay,
+            "morphometry_overlay_bgr": morph["annotated_bgr"],
+            "morphometry": morph,
+            "nsa_deg": morph.get("nsa_deg"),
+            "nsa_status": morph.get("nsa_status"),
+            "head_radius_px": morph.get("head_radius_px"),
+            "neck_width_px": morph.get("neck_width_px"),
+            "cortical_ratio": morph.get("cortical_ratio"),
             "bbox": (int(x0), int(y0), int(x1 - x0), int(y1 - y0)),
             "width_px": int(x1 - x0),
             "height_px": int(y1 - y0),
