@@ -470,23 +470,50 @@ if img_gray is not None:
 
     # ---------------- ADD-ON 1: STANDARDIZED PROXIMAL FEMUR ROIS ----------------
     st.divider()
-    st.subheader("🔍 Standardized Proximal Femur Regions of Interest (ROIs)")
-    st.caption("Automated sub-volume localization, clinical orthopedic morphometry (CCD / NSA angle), and DEXA neck isthmus measurement.")
+    st.subheader("🔍 Standardized Proximal Femur Analysis Suite")
+    st.caption("Side-by-side localization, anatomical part identification (shaft, head, trochanters), and clinical orthopedic morphometry (CCD / NSA angle).")
 
-    femur_view_mode = st.radio(
-        "Femur Sub-Volume Display Format:",
-        ["📐 Orthopedic Morphometry & CCD Angle (NSA, DEXA Box, Axes)", "🔬 Multi-Class Segmentation Overlay"],
-        horizontal=True,
-        help="Switch between clinical orthopedic axis & angle calculation vs multi-class anatomical color overlay."
-    )
+    # 1. COLOR-CODED ANATOMICAL SUB-STRUCTURES
+    st.markdown("#### 🔬 1. Color-Coded Anatomical Sub-Structures")
+    st.markdown("""
+    <div style="display: flex; gap: 10px; margin-bottom: 12px; flex-wrap: wrap;">
+        <span style="background-color: #E0F2FE; color: #0369A1; border: 1px solid #7DD3FC; padding: 4px 10px; border-radius: 6px; font-size: 0.82rem; font-weight: 600;">🟦 Femoral Shaft & Head</span>
+        <span style="background-color: #DCFCE7; color: #15803D; border: 1px solid #86EFAC; padding: 4px 10px; border-radius: 6px; font-size: 0.82rem; font-weight: 600;">🟩 Greater Trochanter</span>
+        <span style="background-color: #FCE7F3; color: #BE185D; border: 1px solid #F472B6; padding: 4px 10px; border-radius: 6px; font-size: 0.82rem; font-weight: 600;">🟪 Lesser Trochanter</span>
+        <span style="background-color: #FFEDD5; color: #C2410C; border: 1px solid #FDBA74; padding: 4px 10px; border-radius: 6px; font-size: 0.82rem; font-weight: 600;">🟧 Acetabular Margin</span>
+    </div>
+    """, unsafe_allow_html=True)
 
     roi_c1, roi_c2 = st.columns(2)
     with roi_c1:
-        st.markdown("##### 🦴 Right Proximal Femur (Radiograph Left / Marker 'R')")
+        st.markdown("##### 🦴 Right Proximal Femur — Colored Anatomy (Radiograph Left / Marker 'R')")
         r_roi = femur_rois.get("Right", {})
         if r_roi.get("present"):
-            img_to_show = r_roi.get("morphometry_overlay_bgr", r_roi["overlay_bgr"]) if "Orthopedic" in femur_view_mode else r_roi["overlay_bgr"]
-            st.image(cv2.cvtColor(img_to_show, cv2.COLOR_BGR2RGB), use_container_width=True)
+            st.image(cv2.cvtColor(r_roi["overlay_bgr"], cv2.COLOR_BGR2RGB), use_container_width=True)
+            st.caption(f"**Bounding Box:** {r_roi['bbox']} | **Dimensions:** {r_roi['width_px']} × {r_roi['height_px']} px | **Femur Area:** {r_roi['femur_area']:,} px")
+        else:
+            st.info("Right proximal femur not identified in field of view.")
+
+    with roi_c2:
+        st.markdown("##### 🦴 Left Proximal Femur — Colored Anatomy (Radiograph Right)")
+        l_roi = femur_rois.get("Left", {})
+        if l_roi.get("present"):
+            st.image(cv2.cvtColor(l_roi["overlay_bgr"], cv2.COLOR_BGR2RGB), use_container_width=True)
+            st.caption(f"**Bounding Box:** {l_roi['bbox']} | **Dimensions:** {l_roi['width_px']} × {l_roi['height_px']} px | **Femur Area:** {l_roi['femur_area']:,} px")
+        else:
+            st.info("Left proximal femur not identified in field of view.")
+
+    st.markdown("---")
+
+    # 2. ORTHOPEDIC MORPHOMETRY & CCD / NSA ANGLE CALCULATION
+    st.markdown("#### 📐 2. Orthopedic Morphometry & CCD Angle Calculation (NSA & DEXA Box)")
+    st.caption("Quantitative geometric axis analysis: 🟡 Cortical Contour | 🔷 Cyan Neck & Shaft Axes | 🔷 DEXA Isthmus Box | ⚪ Center of Rotation")
+
+    morph_c1, morph_c2 = st.columns(2)
+    with morph_c1:
+        st.markdown("##### 📐 Right Femur Orthopedic Morphometry & NSA Angle")
+        if r_roi.get("present") and "morphometry_overlay_bgr" in r_roi:
+            st.image(cv2.cvtColor(r_roi["morphometry_overlay_bgr"], cv2.COLOR_BGR2RGB), use_container_width=True)
             
             # Clinical Morphometric Scorecards
             if r_roi.get("nsa_deg") is not None:
@@ -501,18 +528,15 @@ if img_gray is not None:
                     st.metric("Head Radius", f"{r_roi.get('head_radius_px', 0):.0f} px")
                     st.caption(f"**CWR:** {r_roi.get('cortical_ratio', 0.82):.2f}")
 
-            st.caption(f"**Bounding Box:** {r_roi['bbox']} | **Dimensions:** {r_roi['width_px']} × {r_roi['height_px']} px | **Femur Area:** {r_roi['femur_area']:,} px")
             _, r_png = cv2.imencode(".png", r_roi["crop_bgr"])
             st.download_button("📥 Export Right Femur Crop (PNG)", data=r_png.tobytes(), file_name=f"{case_id}_femur_right.png", mime="image/png", use_container_width=True)
         else:
-            st.info("Right proximal femur not identified in field of view.")
+            st.info("Right femur morphometry not available.")
 
-    with roi_c2:
-        st.markdown("##### 🦴 Left Proximal Femur (Radiograph Right)")
-        l_roi = femur_rois.get("Left", {})
-        if l_roi.get("present"):
-            img_to_show = l_roi.get("morphometry_overlay_bgr", l_roi["overlay_bgr"]) if "Orthopedic" in femur_view_mode else l_roi["overlay_bgr"]
-            st.image(cv2.cvtColor(img_to_show, cv2.COLOR_BGR2RGB), use_container_width=True)
+    with morph_c2:
+        st.markdown("##### 📐 Left Femur Orthopedic Morphometry & NSA Angle")
+        if l_roi.get("present") and "morphometry_overlay_bgr" in l_roi:
+            st.image(cv2.cvtColor(l_roi["morphometry_overlay_bgr"], cv2.COLOR_BGR2RGB), use_container_width=True)
             
             # Clinical Morphometric Scorecards
             if l_roi.get("nsa_deg") is not None:
@@ -527,11 +551,10 @@ if img_gray is not None:
                     st.metric("Head Radius", f"{l_roi.get('head_radius_px', 0):.0f} px")
                     st.caption(f"**CWR:** {l_roi.get('cortical_ratio', 0.82):.2f}")
 
-            st.caption(f"**Bounding Box:** {l_roi['bbox']} | **Dimensions:** {l_roi['width_px']} × {l_roi['height_px']} px | **Femur Area:** {l_roi['femur_area']:,} px")
             _, l_png = cv2.imencode(".png", l_roi["crop_bgr"])
             st.download_button("📥 Export Left Femur Crop (PNG)", data=l_png.tobytes(), file_name=f"{case_id}_femur_left.png", mime="image/png", use_container_width=True)
         else:
-            st.info("Left proximal femur not identified in field of view.")
+            st.info("Left femur morphometry not available.")
 
     # ---------------- ADD-ON 2: AI QUALITY ASSURANCE SUPERVISOR ----------------
     st.divider()
