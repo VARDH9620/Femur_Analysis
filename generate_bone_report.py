@@ -56,6 +56,8 @@ def generate_pdf_report(
     class_stats: Dict[str, dict],
     total_bone_pct: float,
     model_name: str = "MONAI UNet 19-Class (RTX 3060)",
+    qa_results: Optional[Dict] = None,
+    femur_rois: Optional[Dict] = None,
 ) -> str:
     """Generate a medical document report PDF."""
     doc = SimpleDocTemplate(
@@ -271,6 +273,65 @@ def generate_pdf_report(
     ]))
     story.append(sym_table)
     story.append(Spacer(1, 14))
+
+    # 4. Optional AI QA Supervisor Checklist
+    if qa_results is not None:
+        story.append(Paragraph("4. AI QUALITY ASSURANCE (QA) SUPERVISOR AUDIT", heading_style))
+        qa_status_color = "#2E7D32" if qa_results.get("status") == "VERIFIED" else "#D97706"
+        qa_banner_text = f"<b>Verification Status:</b> <font color='{qa_status_color}'><b>{qa_results.get('verdict_title', 'AUDIT COMPLETE')}</b></font> ({qa_results.get('passed_count', 0)}/{qa_results.get('total_checks', 5)} Checks Passed)"
+        story.append(Paragraph(qa_banner_text, cell_style))
+        story.append(Spacer(1, 6))
+
+        qa_rows = [[
+            Paragraph("<b>Diagnostic Integrity Check</b>", cell_bold),
+            Paragraph("<b>Status</b>", cell_bold),
+            Paragraph("<b>Clinical Verification Finding</b>", cell_bold)
+        ]]
+        for chk in qa_results.get("checklist", []):
+            st_color = "#2E7D32" if chk.get("status") == "PASS" else "#D97706"
+            qa_rows.append([
+                Paragraph(chk.get("name", ""), cell_style),
+                Paragraph(f"<font color='{st_color}'><b>{chk.get('status', '')}</b></font>", cell_style),
+                Paragraph(chk.get("detail", ""), cell_style),
+            ])
+        qa_table = Table(qa_rows, colWidths=[150, 70, 320])
+        qa_table.setStyle(TableStyle([
+            ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#E2E8F0")),
+            ("GRID", (0, 0), (-1, -1), 0.5, colors.HexColor("#CBD5E0")),
+            ("PADDING", (0, 0), (-1, -1), 3),
+            ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor("#F7FAFC")]),
+        ]))
+        story.append(qa_table)
+        story.append(Spacer(1, 14))
+
+    # 5. Optional Bilateral Proximal Femur ROIs
+    if femur_rois is not None and (femur_rois.get("Left", {}).get("present") or femur_rois.get("Right", {}).get("present")):
+        story.append(Paragraph("5. STANDARDIZED PROXIMAL FEMUR REGIONS OF INTEREST (ROIs)", heading_style))
+        roi_cells = []
+        for side in ["Left", "Right"]:
+            r_info = femur_rois.get(side, {})
+            if r_info.get("present") and "overlay_bgr" in r_info:
+                tmp_roi = os.path.join(temp_dir, f"roi_{side}.jpg")
+                cv2.imwrite(tmp_roi, r_info["overlay_bgr"])
+                img_flow = RLImage(tmp_roi, width=2.8 * inch, height=2.2 * inch)
+                cap = Paragraph(f"<b>{side} Proximal Femur Crop</b><br/>Dimensions: {r_info.get('width_px')}×{r_info.get('height_px')} px | Area: {r_info.get('femur_area', 0):,} px", cell_style)
+                roi_cells.append([img_flow, cap])
+            else:
+                roi_cells.append([Paragraph(f"<i>{side} Femur ROI Not Visualized</i>", cell_style)])
+
+        # 2-column ROI table
+        roi_table_data = [
+            [roi_cells[0][0], roi_cells[1][0] if len(roi_cells) > 1 else ""],
+            [roi_cells[0][1] if len(roi_cells[0]) > 1 else "", roi_cells[1][1] if len(roi_cells) > 1 and len(roi_cells[1]) > 1 else ""]
+        ]
+        roi_table = Table(roi_table_data, colWidths=[270, 270])
+        roi_table.setStyle(TableStyle([
+            ("ALIGN", (0, 0), (-1, -1), "CENTER"),
+            ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+            ("PADDING", (0, 0), (-1, -1), 4),
+        ]))
+        story.append(roi_table)
+        story.append(Spacer(1, 14))
 
     # Disclaimer
     disclaimer = (

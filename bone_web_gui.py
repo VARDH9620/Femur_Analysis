@@ -30,7 +30,10 @@ from medical_engine import (
     predict_bone_mask_industry,
     generate_curtain_view,
     preprocess_radiograph,
-    refine_mask_with_edges
+    refine_mask_with_edges,
+    extract_proximal_femur_rois,
+    evaluate_ai_qa_supervisor,
+    compute_segmentation_metrics,
 )
 
 try:
@@ -179,6 +182,43 @@ with st.sidebar:
                              help="Multi-angle averaging for noise elimination and smoother anatomical contours.")
 
     st.divider()
+    with st.expander("📊 Held-Out Test Benchmark (Dice & IoU)", expanded=False):
+        st.caption("Evaluate 2D U-Net segmentation performance on held-out test cohort.")
+        test_dir = DATA_PELVIS / "test"
+        if test_dir.exists() and bin_model is not None:
+            if st.button("Run Benchmark Evaluation", use_container_width=True):
+                with st.spinner("Benchmarking on held-out test cohort..."):
+                    test_files = sorted([p for p in test_dir.iterdir() if p.suffix.lower() in {".jpg", ".png"} and "_gt" not in p.name])
+                    bench_rows = []
+                    dices, ious = [], []
+                    with torch.no_grad():
+                        for tf in test_files:
+                            m_p = tf.with_name(f"{tf.stem}_gtmask.png")
+                            if not m_p.exists():
+                                continue
+                            t_gt = cv2.imread(str(m_p), cv2.IMREAD_GRAYSCALE)
+                            t_raw = cv2.imread(str(tf), cv2.IMREAD_GRAYSCALE)
+                            if t_raw is None or t_gt is None:
+                                continue
+                            t_res = cv2.resize(t_raw, (512, 512), interpolation=cv2.INTER_LINEAR)
+                            t_in = torch.from_numpy(t_res).float().unsqueeze(0).unsqueeze(0).to(device) / 255.0
+                            t_out = bin_model(t_in)
+                            t_pred = t_out.argmax(dim=1)[0].cpu().numpy()
+                            t_pred_full = cv2.resize(t_pred.astype(np.uint8), (t_raw.shape[1], t_raw.shape[0]), interpolation=cv2.INTER_NEAREST)
+                            d_val, i_val = compute_segmentation_metrics(t_pred_full, t_gt)
+                            dices.append(d_val)
+                            ious.append(i_val)
+                            bench_rows.append({
+                                "Case": tf.stem[:12],
+                                "Dice (DSC)": f"{d_val:.4f}",
+                                "IoU": f"{i_val:.4f}"
+                            })
+                    if dices:
+                        m_dice = float(np.mean(dices))
+                        m_iou = float(np.mean(ious))
+                        st.success(f"**Mean Dice (DSC):** {m_dice:.4f}  \n**Mean IoU (Jaccard):** {m_iou:.4f}")
+                        st.dataframe(pd.DataFrame(bench_rows), use_container_width=True, hide_index=True)
+
     st.caption("Radiology AI • Clinical Research Standard")
 
 
@@ -309,6 +349,12 @@ if img_gray is not None:
         else:
             stats[cname] = {"present": False, "area": 0, "pct_of_bone": 0, "bbox": "-"}
 
+    # Add-on 1: Extract Proximal Femur ROIs
+    femur_rois = extract_proximal_femur_rois(orig_bgr, multi_mask)
+
+    # Add-on 2: Automated AI QA Supervisor
+    qa_results = evaluate_ai_qa_supervisor(stats, (h, w), multi_mask, bone_pct)
+
     st.divider()
 
     # ---------------- CLINICAL SCORECARDS ----------------
@@ -346,6 +392,48 @@ if img_gray is not None:
         with v2:
             st.markdown("**18-Class Color-Coded Map**")
             st.image(cv2.cvtColor(multi_overlay, cv2.COLOR_BGR2RGB), use_container_width=True)
+
+    # ---------------- ADD-ON 1: STANDARDIZED PROXIMAL FEMUR ROIS ----------------
+    st.divider()
+    st.subheader("🔍 Standardized Proximal Femur Regions of Interest (ROIs)")
+    st.caption("Automated sub-volume localization and high-resolution contour segmentation for bilateral femoral neck, head, and trochanters.")
+
+    roi_c1, roi_c2 = st.columns(2)
+    with roi_c1:
+        st.markdown("##### 🦴 Left Proximal Femur (ROI Crop)")
+        l_roi = femur_rois.get("Left", {})
+        if l_roi.get("present"):
+            st.image(cv2.cvtColor(l_roi["overlay_bgr"], cv2.COLOR_BGR2RGB), use_container_width=True)
+            st.caption(f"**Bounding Box:** {l_roi['bbox']} | **Dimensions:** {l_roi['width_px']} × {l_roi['height_px']} px | **Femur Area:** {l_roi['femur_area']:,} px")
+            _, l_png = cv2.imencode(".png", l_roi["crop_bgr"])
+            st.download_button("📥 Export Left Femur Crop (PNG)", data=l_png.tobytes(), file_name=f"{case_id}_femur_left.png", mime="image/png", use_container_width=True)
+        else:
+            st.info("Left proximal femur not identified in field of view.")
+
+    with roi_c2:
+        st.markdown("##### 🦴 Right Proximal Femur (ROI Crop)")
+        r_roi = femur_rois.get("Right", {})
+        if r_roi.get("present"):
+            st.image(cv2.cvtColor(r_roi["overlay_bgr"], cv2.COLOR_BGR2RGB), use_container_width=True)
+            st.caption(f"**Bounding Box:** {r_roi['bbox']} | **Dimensions:** {r_roi['width_px']} × {r_roi['height_px']} px | **Femur Area:** {r_roi['femur_area']:,} px")
+            _, r_png = cv2.imencode(".png", r_roi["crop_bgr"])
+            st.download_button("📥 Export Right Femur Crop (PNG)", data=r_png.tobytes(), file_name=f"{case_id}_femur_right.png", mime="image/png", use_container_width=True)
+        else:
+            st.info("Right proximal femur not identified in field of view.")
+
+    # ---------------- ADD-ON 2: AI QUALITY ASSURANCE SUPERVISOR ----------------
+    st.divider()
+    st.subheader("🤖 AI Quality Assurance (QA) Supervisor")
+    st.caption("Autonomous clinical validation agent evaluating bilateral completeness, symmetry indices, FOV margins, and artifact interference.")
+
+    if qa_results["status"] == "VERIFIED":
+        st.success(f"**{qa_results['verdict_title']}** — {qa_results['summary']}")
+    else:
+        st.warning(f"**{qa_results['verdict_title']}** — {qa_results['summary']}")
+
+    with st.expander(f"🔎 Quality Assurance Checklist ({qa_results['passed_count']}/{qa_results['total_checks']} Passed)", expanded=False):
+        qa_df = pd.DataFrame(qa_results["checklist"])
+        st.dataframe(qa_df, use_container_width=True, hide_index=True)
 
     # ---------------- QUANTITATIVE MEASUREMENTS ----------------
     st.divider()
@@ -414,6 +502,8 @@ if img_gray is not None:
                 class_stats=stats,
                 total_bone_pct=bone_pct,
                 model_name="Radiology AI CAD Workstation",
+                qa_results=qa_results,
+                femur_rois=femur_rois,
             )
             with open(tmp_pdf, "rb") as f_pdf:
                 st.download_button(

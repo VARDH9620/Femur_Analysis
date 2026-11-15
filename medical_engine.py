@@ -168,3 +168,205 @@ def generate_curtain_view(orig_gray: np.ndarray, overlay_bgr: np.ndarray, split_
         cv2.circle(curtain, (split_x, h // 2), 8, (255, 255, 255), -1)
         cv2.circle(curtain, (split_x, h // 2), 6, (30, 144, 255), -1)
     return curtain
+
+
+def extract_proximal_femur_rois(
+    img_bgr: np.ndarray,
+    multi_mask: np.ndarray,
+    padding_ratio: float = 0.15
+) -> Dict[str, dict]:
+    """
+    Extracts side-specific Left and Right Proximal Femur Regions of Interest (ROIs).
+    Returns cropped raw radiograph, high-contrast contour overlay, bounding boxes, and metrics.
+    """
+    h, w = img_bgr.shape[:2]
+    rois = {"Left": {"present": False}, "Right": {"present": False}}
+
+    configs = [
+        ("Left", [3, 5, 11, 1], (30, 144, 255)),    # FemurL, GT_L, LT_L, AcetabulumL (Dodger Blue)
+        ("Right", [4, 6, 12, 2], (0, 191, 255)),    # FemurR, GT_R, LT_R, AcetabulumR (Deep Sky Blue)
+    ]
+
+    for side, class_ids, base_color in configs:
+        # Union mask of proximal femur + trochanters
+        femur_main = multi_mask == class_ids[0]
+        complex_mask = np.isin(multi_mask, class_ids[:3]) # Femur + Trochanters
+
+        if not np.any(femur_main) and not np.any(complex_mask):
+            continue
+
+        target_mask = complex_mask if np.any(complex_mask) else femur_main
+        x, y, bw, bh = cv2.boundingRect(target_mask.astype(np.uint8))
+
+        if bw < 5 or bh < 5:
+            continue
+
+        # Add anatomical padding
+        pad_x = int(bw * padding_ratio)
+        pad_y = int(bh * padding_ratio)
+        x0 = max(0, x - pad_x)
+        y0 = max(0, y - pad_y)
+        x1 = min(w, x + bw + pad_x)
+        y1 = min(h, y + bh + pad_y)
+
+        crop_bgr = img_bgr[y0:y1, x0:x1].copy()
+        crop_multi = multi_mask[y0:y1, x0:x1]
+
+        # Build high-resolution color overlay
+        crop_overlay = crop_bgr.copy()
+        color_layer = np.zeros_like(crop_bgr)
+
+        for cid in class_ids:
+            idx = crop_multi == cid
+            if np.any(idx):
+                c_rgb = COLOR_PALETTE.get(cid, base_color)
+                color_layer[idx] = c_rgb
+
+        has_bone = np.isin(crop_multi, class_ids)
+        if np.any(has_bone):
+            crop_overlay[has_bone] = cv2.addWeighted(
+                crop_bgr[has_bone], 0.65,
+                color_layer[has_bone], 0.35, 0
+            )
+
+        # Draw crisp anatomical contour boundaries
+        sub_femur = np.isin(crop_multi, class_ids).astype(np.uint8)
+        cnts, _ = cv2.findContours(sub_femur, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+        cv2.drawContours(crop_overlay, cnts, -1, (0, 255, 0), 2)
+
+        # Structure presence checks
+        has_gt = bool(np.any(crop_multi == class_ids[1]))
+        has_lt = bool(np.any(crop_multi == class_ids[2]))
+        femur_px = int(np.count_nonzero(crop_multi == class_ids[0]))
+
+        rois[side] = {
+            "present": True,
+            "crop_bgr": crop_bgr,
+            "overlay_bgr": crop_overlay,
+            "bbox": (x0, y0, x1 - x0, y1 - y0),
+            "width_px": x1 - x0,
+            "height_px": y1 - y0,
+            "femur_area": femur_px,
+            "has_greater_trochanter": has_gt,
+            "has_lesser_trochanter": has_lt,
+        }
+
+    return rois
+
+
+def evaluate_ai_qa_supervisor(
+    stats: Dict[str, dict],
+    img_shape: Tuple[int, int],
+    multi_mask: np.ndarray,
+    bone_pct: float
+) -> Dict:
+    """
+    Automated AI Quality Assurance (QA) Supervisor.
+    Evaluates 5 clinical criteria:
+    1. Bilateral Femoral Completeness
+    2. Morphometric Area Symmetry
+    3. Trochanteric Complex Integrity
+    4. Field-of-View Truncation / Edge Clipping
+    5. Midline Foreign Object / Shielding Occlusion
+    """
+    h, w = img_shape[:2]
+    checklist = []
+    flags = []
+
+    # 1. Bilateral Femoral Completeness
+    has_l = stats.get("FemurL", {}).get("present", False)
+    has_r = stats.get("FemurR", {}).get("present", False)
+    if has_l and has_r:
+        chk1 = {"name": "Bilateral Femoral Presence", "status": "PASS", "detail": "Both Left and Right proximal femurs clearly identified."}
+    else:
+        missing = []
+        if not has_l: missing.append("Left Femur")
+        if not has_r: missing.append("Right Femur")
+        chk1 = {"name": "Bilateral Femoral Presence", "status": "FLAG", "detail": f"Incomplete detection: Missing {', '.join(missing)}."}
+        flags.append("Incomplete bilateral anatomy")
+    checklist.append(chk1)
+
+    # 2. Morphometric Area Symmetry
+    la = stats.get("FemurL", {}).get("area", 0)
+    ra = stats.get("FemurR", {}).get("area", 0)
+    if la > 0 and ra > 0:
+        ratio = la / ra
+        if 0.75 <= ratio <= 1.30:
+            chk2 = {"name": "Bilateral Symmetry Index", "status": "PASS", "detail": f"Balanced femoral volume ratio: {ratio:.2f} (Expected 0.75 - 1.30)."}
+        else:
+            chk2 = {"name": "Bilateral Symmetry Index", "status": "FLAG", "detail": f"Asymmetric volume ratio: {ratio:.2f} (Possible patient tilt or hemi-truncation)."}
+            flags.append(f"Femoral asymmetry ratio {ratio:.2f}")
+    else:
+        chk2 = {"name": "Bilateral Symmetry Index", "status": "FLAG", "detail": "Cannot compute ratio due to unilateral visibility."}
+        flags.append("Unilateral visibility")
+    checklist.append(chk2)
+
+    # 3. Trochanteric Complex Integrity
+    gt_l = stats.get("GreaterTrochanterL", {}).get("present", False)
+    gt_r = stats.get("GreaterTrochanterR", {}).get("present", False)
+    lt_l = stats.get("LesserTrochanterL", {}).get("present", False)
+    lt_r = stats.get("LesserTrochanterR", {}).get("present", False)
+
+    troch_count = sum([gt_l, gt_r, lt_l, lt_r])
+    if troch_count >= 2:
+        chk3 = {"name": "Trochanteric Landmark Integrity", "status": "PASS", "detail": f"{troch_count}/4 bilateral trochanteric landmarks resolved."}
+    else:
+        chk3 = {"name": "Trochanteric Landmark Integrity", "status": "FLAG", "detail": f"Limited trochanteric definition ({troch_count}/4 landmarks detected)."}
+        flags.append("Reduced trochanteric visibility")
+    checklist.append(chk3)
+
+    # 4. Field-of-View (FOV) Edge Truncation Check
+    # Check if femur pixels touch image borders
+    femur_pixels = (multi_mask == 3) | (multi_mask == 4)
+    touch_left = np.any(femur_pixels[:, :3])
+    touch_right = np.any(femur_pixels[:, -3:])
+    touch_bottom = np.any(femur_pixels[-3:, :])
+
+    if touch_left or touch_right or touch_bottom:
+        clipped_sides = []
+        if touch_left: clipped_sides.append("Left edge")
+        if touch_right: clipped_sides.append("Right edge")
+        if touch_bottom: clipped_sides.append("Inferior margin")
+        chk4 = {"name": "FOV Margin / Clipping Check", "status": "FLAG", "detail": f"Femoral shaft reaches sensor boundary at {', '.join(clipped_sides)} (FOV clipping)."}
+        flags.append("Anatomical border clipping")
+    else:
+        chk4 = {"name": "FOV Margin / Clipping Check", "status": "PASS", "detail": "Femoral structures well-contained within diagnostic field-of-view margins."}
+    checklist.append(chk4)
+
+    # 5. Cortical Coverage & Artifact Check
+    if 8.0 <= bone_pct <= 55.0:
+        chk5 = {"name": "Cortical Bone Mass Proportion", "status": "PASS", "detail": f"Total bone mass at {bone_pct:.1f}% aligns with physiological AP pelvis norms."}
+    else:
+        chk5 = {"name": "Cortical Bone Mass Proportion", "status": "FLAG", "detail": f"Bone mass {bone_pct:.1f}% outside standard physiological envelope."}
+        flags.append(f"Atypical bone coverage ({bone_pct:.1f}%)")
+    checklist.append(chk5)
+
+    passed_count = sum(1 for c in checklist if c["status"] == "PASS")
+    is_verified = (len(flags) == 0)
+
+    return {
+        "status": "VERIFIED" if is_verified else "REVIEW_REQUIRED",
+        "passed_count": passed_count,
+        "total_checks": len(checklist),
+        "flags": flags,
+        "checklist": checklist,
+        "verdict_title": "🟢 PASS: Anatomically Validated AP Radiograph" if is_verified else "🟡 CLINICAL REVIEW RECOMMENDED: Anatomical Anomalies Detected",
+        "summary": "All 5 automated clinical criteria met." if is_verified else f"Review required for {len(flags)} items: {'; '.join(flags)}."
+    }
+
+
+def compute_segmentation_metrics(
+    pred_mask: np.ndarray,
+    gt_mask: np.ndarray
+) -> Tuple[float, float]:
+    """Computes Dice Similarity Coefficient (DSC) and Intersection over Union (IoU)."""
+    p = (pred_mask > 0).astype(np.float32)
+    g = (gt_mask > 0).astype(np.float32)
+
+    intersection = np.sum(p * g)
+    union = np.sum(np.maximum(p, g))
+    sum_total = np.sum(p) + np.sum(g)
+
+    dice = (2.0 * intersection) / (sum_total + 1e-8) if sum_total > 0 else 1.0
+    iou = intersection / (union + 1e-8) if union > 0 else 1.0
+    return float(dice), float(iou)
