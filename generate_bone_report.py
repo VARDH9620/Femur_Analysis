@@ -151,11 +151,28 @@ def generate_pdf_report(
     # 3. Visuals Section
     story.append(Paragraph("1. VISUAL FINDINGS & SEGMENTATION MAPS", heading_style))
 
-    # Save resized images to temp
+    # Save high-resolution images (preserving full fidelity up to 1600px with 98% quality)
     orig_path = os.path.join(temp_dir, "orig.jpg")
     color_path = os.path.join(temp_dir, "color.jpg")
-    cv2.imwrite(orig_path, cv2.resize(orig_bgr, (260, 260)))
-    cv2.imwrite(color_path, cv2.resize(color_map_bgr, (260, 260)))
+
+    oh, ow = orig_bgr.shape[:2]
+    max_dim = 1600
+    if max(oh, ow) > max_dim:
+        scale = max_dim / float(max(oh, ow))
+        orig_save = cv2.resize(orig_bgr, (int(ow * scale), int(oh * scale)), interpolation=cv2.INTER_AREA)
+        color_save = cv2.resize(color_map_bgr, (int(ow * scale), int(oh * scale)), interpolation=cv2.INTER_AREA)
+    else:
+        orig_save = orig_bgr
+        color_save = color_map_bgr
+
+    cv2.imwrite(orig_path, orig_save, [cv2.IMWRITE_JPEG_QUALITY, 98])
+    cv2.imwrite(color_path, color_save, [cv2.IMWRITE_JPEG_QUALITY, 98])
+
+    disp_w = 260
+    disp_h = int(disp_w * (oh / ow))
+    if disp_h > 260:
+        disp_h = 260
+        disp_w = int(disp_h * (ow / oh))
 
     img_table_data = [
         [
@@ -163,8 +180,8 @@ def generate_pdf_report(
             Paragraph("<b>18-Class Anatomical Recognition Map</b>", cell_bold),
         ],
         [
-            RLImage(orig_path, width=260, height=260),
-            RLImage(color_path, width=260, height=260),
+            RLImage(orig_path, width=disp_w, height=disp_h),
+            RLImage(color_path, width=disp_w, height=disp_h),
         ],
     ]
     img_table = Table(img_table_data, colWidths=[270, 270])
@@ -176,13 +193,22 @@ def generate_pdf_report(
     story.append(img_table)
     story.append(Spacer(1, 10))
 
-    # Triptych panel if available
+    # Triptych panel if available (crisp high-resolution)
     if triptych_bgr is not None:
         trip_path = os.path.join(temp_dir, "triptych.jpg")
-        cv2.imwrite(trip_path, cv2.resize(triptych_bgr, (540, 180)))
+        th, tw = triptych_bgr.shape[:2]
+        max_trip_w = 2400
+        if tw > max_trip_w:
+            trip_save = cv2.resize(triptych_bgr, (max_trip_w, int(th * (max_trip_w / tw))), interpolation=cv2.INTER_AREA)
+        else:
+            trip_save = triptych_bgr
+        cv2.imwrite(trip_path, trip_save, [cv2.IMWRITE_JPEG_QUALITY, 98])
+
+        disp_tw = 540
+        disp_th = int(disp_tw * (th / tw))
         story.append(Paragraph("<b>3-Panel Solid Bone Triptych: [Original | Bone Mask | Green Overlay]</b>", cell_bold))
         story.append(Spacer(1, 3))
-        story.append(RLImage(trip_path, width=540, height=180))
+        story.append(RLImage(trip_path, width=disp_tw, height=disp_th))
         story.append(Spacer(1, 12))
 
     # 4. Quantitative Table
@@ -304,32 +330,102 @@ def generate_pdf_report(
         story.append(qa_table)
         story.append(Spacer(1, 14))
 
-    # 5. Optional Bilateral Proximal Femur ROIs
+    # 5. Optional Bilateral Proximal Femur ROIs (Anatomical & Orthopedic Dual-View)
     if femur_rois is not None and (femur_rois.get("Left", {}).get("present") or femur_rois.get("Right", {}).get("present")):
-        story.append(Paragraph("5. STANDARDIZED PROXIMAL FEMUR REGIONS OF INTEREST (ROIs)", heading_style))
-        roi_cells = []
-        for side in ["Left", "Right"]:
+        story.append(Paragraph("5. STANDARDIZED BILATERAL PROXIMAL FEMUR ANALYSIS & ORTHOPEDIC MORPHOMETRY", heading_style))
+        story.append(Spacer(1, 4))
+        
+        # We present: Row 1 = Color-Coded Anatomical Sub-Structures, Row 2 = Orthopedic Morphometry & CCD Calculations
+        roi_table_rows = []
+        
+        # Headers
+        roi_table_rows.append([
+            Paragraph("<b>Patient Right Femur (Anatomical Sub-Structures)</b>", cell_bold),
+            Paragraph("<b>Patient Left Femur (Anatomical Sub-Structures)</b>", cell_bold)
+        ])
+        
+        anat_cells = []
+        for side in ["Right", "Left"]:
             r_info = femur_rois.get(side, {})
-            img_data = r_info.get("morphometry_overlay_bgr", r_info.get("overlay_bgr"))
-            if r_info.get("present") and img_data is not None:
-                tmp_roi = os.path.join(temp_dir, f"roi_{side}.jpg")
-                cv2.imwrite(tmp_roi, img_data)
-                img_flow = RLImage(tmp_roi, width=2.8 * inch, height=2.2 * inch)
-                nsa_str = f"NSA: <b>{r_info.get('nsa_deg', 0):.1f}°</b> ({r_info.get('nsa_status', 'N/A')})" if r_info.get('nsa_deg') is not None else ""
-                cap = Paragraph(f"<b>{side} Femur Orthopedic Morphometry</b><br/>{nsa_str}<br/>Dimensions: {r_info.get('width_px')}×{r_info.get('height_px')} px | Neck: {r_info.get('neck_width_px', 0):.0f} px", cell_style)
-                roi_cells.append([img_flow, cap])
+            anat_img = r_info.get("overlay_bgr")
+            if r_info.get("present") and anat_img is not None:
+                tmp_anat = os.path.join(temp_dir, f"roi_anat_{side}.png")
+                cv2.imwrite(tmp_anat, anat_img)
+                ah, aw = anat_img.shape[:2]
+                disp_w = 2.4 * inch
+                disp_h = disp_w * (ah / float(aw))
+                if disp_h > 2.6 * inch:
+                    disp_h = 2.6 * inch
+                    disp_w = disp_h * (float(aw) / ah)
+                anat_cells.append(RLImage(tmp_anat, width=disp_w, height=disp_h))
             else:
-                roi_cells.append([Paragraph(f"<i>{side} Femur ROI Not Visualized</i>", cell_style)])
+                anat_cells.append(Paragraph(f"<i>{side} Femur Anatomical ROI Not Visualized</i>", cell_style))
+        roi_table_rows.append(anat_cells)
 
-        # 2-column ROI table
-        roi_table_data = [
-            [roi_cells[0][0], roi_cells[1][0] if len(roi_cells) > 1 else ""],
-            [roi_cells[0][1] if len(roi_cells[0]) > 1 else "", roi_cells[1][1] if len(roi_cells) > 1 and len(roi_cells[1]) > 1 else ""]
-        ]
-        roi_table = Table(roi_table_data, colWidths=[270, 270])
+        # Captions for Anatomical Views
+        anat_caps = []
+        for side in ["Right", "Left"]:
+            r_info = femur_rois.get(side, {})
+            if r_info.get("present"):
+                anat_caps.append(Paragraph(
+                    f"<b>{side} Femur ROI:</b> {r_info.get('width_px', 0)}×{r_info.get('height_px', 0)} px<br/>"
+                    f"<font color='#0284C7'>■</font> Shaft/Head &nbsp;<font color='#16A34A'>■</font> Greater Tr. &nbsp;<font color='#9333EA'>■</font> Lesser Tr.",
+                    cell_style
+                ))
+            else:
+                anat_caps.append(Paragraph("", cell_style))
+        roi_table_rows.append(anat_caps)
+
+        # Row 2: Orthopedic Morphometry & NSA Angle
+        roi_table_rows.append([
+            Paragraph("<b>Patient Right Femur (Orthopedic CCD Angle & DEXA Box)</b>", cell_bold),
+            Paragraph("<b>Patient Left Femur (Orthopedic CCD Angle & DEXA Box)</b>", cell_bold)
+        ])
+        
+        morph_cells = []
+        for side in ["Right", "Left"]:
+            r_info = femur_rois.get(side, {})
+            morph_img = r_info.get("morphometry_overlay_bgr")
+            if r_info.get("present") and morph_img is not None:
+                tmp_morph = os.path.join(temp_dir, f"roi_morph_{side}.png")
+                cv2.imwrite(tmp_morph, morph_img)
+                mh, mw = morph_img.shape[:2]
+                disp_w = 2.4 * inch
+                disp_h = disp_w * (mh / float(mw))
+                if disp_h > 2.6 * inch:
+                    disp_h = 2.6 * inch
+                    disp_w = disp_h * (float(mw) / mh)
+                morph_cells.append(RLImage(tmp_morph, width=disp_w, height=disp_h))
+            else:
+                morph_cells.append(Paragraph(f"<i>{side} Femur Morphometry Not Visualized</i>", cell_style))
+        roi_table_rows.append(morph_cells)
+
+        # Captions for Morphometry Views
+        morph_caps = []
+        for side in ["Right", "Left"]:
+            r_info = femur_rois.get(side, {})
+            if r_info.get("present") and r_info.get("nsa_deg") is not None:
+                nsa_val = r_info.get("nsa_deg", 0)
+                nsa_st = r_info.get("nsa_status", "N/A")
+                neck_w = r_info.get("neck_width_px", 0)
+                head_r = r_info.get("head_radius_px", 0)
+                cwr = r_info.get("cortical_ratio", 0)
+                morph_caps.append(Paragraph(
+                    f"<b>NSA (CCD Angle): {nsa_val:.1f}°</b> [{nsa_st}]<br/>"
+                    f"Minimal Neck Width: <b>{neck_w:.0f} px</b> | Head Radius: <b>{head_r:.0f} px</b> | CWR: <b>{cwr:.2f}</b>",
+                    cell_style
+                ))
+            else:
+                morph_caps.append(Paragraph("", cell_style))
+        roi_table_rows.append(morph_caps)
+
+        roi_table = Table(roi_table_rows, colWidths=[270, 270])
         roi_table.setStyle(TableStyle([
             ("ALIGN", (0, 0), (-1, -1), "CENTER"),
             ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+            ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#F1F5F9")),
+            ("BACKGROUND", (0, 3), (-1, 3), colors.HexColor("#F1F5F9")),
+            ("GRID", (0, 0), (-1, -1), 0.5, colors.HexColor("#CBD5E0")),
             ("PADDING", (0, 0), (-1, -1), 4),
         ]))
         story.append(roi_table)

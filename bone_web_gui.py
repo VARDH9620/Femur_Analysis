@@ -115,55 +115,80 @@ st.markdown("""
         border: 1px solid rgba(128, 128, 128, 0.25) !important;
         border-radius: 8px !important;
     }
+    /* Sidebar solid responsive width */
+    section[data-testid="stSidebar"] {
+        min-width: 330px !important;
+    }
+    
     /* High-Contrast Interactive Option Cards (Radio Selection) */
-    div[data-testid="stRadio"] > label {
+    div[data-testid="stRadio"] label[data-testid="stWidgetLabel"] {
         font-weight: 700 !important;
-        font-size: 0.96rem !important;
-        color: #0F172A !important;
+        font-size: 0.95rem !important;
+        color: inherit !important;
         margin-bottom: 6px !important;
     }
     div[data-testid="stRadio"] div[role="radiogroup"] {
+        display: flex !important;
+        flex-direction: column !important;
         gap: 8px !important;
     }
-    div[data-testid="stRadio"] div[role="radiogroup"] > label {
-        background-color: #FFFFFF !important;
-        border: 1.5px solid #94A3B8 !important;
+    /* Horizontal radio groups (like radiograph input selector) */
+    div[data-testid="stRadio"] div[role="radiogroup"][aria-orientation="horizontal"] {
+        flex-direction: row !important;
+        flex-wrap: wrap !important;
+    }
+
+    /* Option Card Body - High contrast in both Light & Dark themes */
+    div[data-testid="stRadio"] div[role="radiogroup"] label {
+        background-color: var(--secondary-background-color, #F8FAFC) !important;
+        border: 2px solid #CBD5E1 !important;
         border-radius: 8px !important;
-        padding: 8px 14px !important;
+        padding: 9px 14px !important;
         margin-bottom: 4px !important;
         cursor: pointer !important;
-        transition: all 0.2s ease-in-out !important;
+        transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1) !important;
         box-shadow: 0 1px 3px rgba(0, 0, 0, 0.05) !important;
+        display: flex !important;
+        align-items: center !important;
     }
-    div[data-testid="stRadio"] div[role="radiogroup"] > label:hover {
+    div[data-testid="stRadio"] div[role="radiogroup"] label:hover {
         border-color: #0284C7 !important;
-        background-color: #F0F9FF !important;
+        background-color: rgba(2, 132, 199, 0.08) !important;
         transform: translateY(-1px) !important;
-        box-shadow: 0 3px 6px rgba(2, 132, 199, 0.15) !important;
+        box-shadow: 0 4px 10px rgba(2, 132, 199, 0.18) !important;
     }
-    div[data-testid="stRadio"] div[role="radiogroup"] > label:has(input:checked),
-    div[data-testid="stRadio"] div[role="radiogroup"] > label[data-checked="true"] {
+    div[data-testid="stRadio"] div[role="radiogroup"] label:has(input:checked) {
         border-color: #0284C7 !important;
-        background-color: #E0F2FE !important;
-        box-shadow: 0 0 0 1px #0284C7, 0 3px 6px rgba(2, 132, 199, 0.18) !important;
+        border-width: 2px !important;
+        background-color: rgba(2, 132, 199, 0.14) !important;
+        box-shadow: 0 0 0 1px #0284C7, 0 3px 8px rgba(2, 132, 199, 0.22) !important;
     }
-    div[data-testid="stRadio"] div[role="radiogroup"] > label:has(input:checked) p {
+    div[data-testid="stRadio"] div[role="radiogroup"] label:has(input:checked) p,
+    div[data-testid="stRadio"] div[role="radiogroup"] label:has(input:checked) span {
         font-weight: 700 !important;
-        color: #0369A1 !important;
+        color: #0284C7 !important;
     }
-    /* Sharp High-Contrast Radio Circles */
+    div[data-testid="stRadio"] div[role="radiogroup"] label p,
+    div[data-testid="stRadio"] div[role="radiogroup"] label span {
+        font-size: 0.92rem !important;
+        color: inherit !important;
+    }
+
+    /* Distinct, Highly Visible Radio Circles */
+    div[data-testid="stRadio"] div[role="radiogroup"] label span[data-baseweb="radio"] div,
     div[data-testid="stRadio"] div[role="radiogroup"] label div[data-testid="stWidgetSelectionContainer"] {
-        border: 2px solid #475569 !important;
-        background-color: #FFFFFF !important;
+        border: 2.5px solid #64748B !important;
+        border-radius: 50% !important;
+        width: 18px !important;
+        height: 18px !important;
+        background-color: transparent !important;
     }
-    div[data-testid="stRadio"] div[role="radiogroup"] label span[data-baseweb="radio"] div {
-        border: 2px solid #475569 !important;
-        background-color: #FFFFFF !important;
-    }
-    div[data-testid="stRadio"] div[role="radiogroup"] label span[data-baseweb="radio"]:has(input:checked) div,
+
+    div[data-testid="stRadio"] div[role="radiogroup"] label:has(input:checked) span[data-baseweb="radio"] div,
     div[data-testid="stRadio"] div[role="radiogroup"] label:has(input:checked) div[data-testid="stWidgetSelectionContainer"] {
         border-color: #0284C7 !important;
         background-color: #0284C7 !important;
+        box-shadow: 0 0 0 3px rgba(2, 132, 199, 0.25) !important;
     }
 </style>
 """, unsafe_allow_html=True)
