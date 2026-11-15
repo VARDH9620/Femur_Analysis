@@ -31,6 +31,7 @@ from medical_engine import (
     CLASS_NAMES,
     COLOR_PALETTE,
     predict_bone_mask_industry,
+    predict_ultra_precision_pelvis,
     generate_curtain_view,
     preprocess_radiograph,
     refine_mask_with_edges,
@@ -184,9 +185,11 @@ with st.sidebar:
     )
 
     st.markdown("#### ⚙️ Edge Precision & Tuning")
-    confidence_th = st.slider("Cortical Sensitivity", min_value=0.20, max_value=0.80, value=0.50, step=0.05,
+    confidence_th = st.slider("Cortical Sensitivity", min_value=0.20, max_value=0.80, value=0.45, step=0.05,
                               help="Controls border sensitivity for cortical bone margin alignment.")
     overlay_opacity = st.slider("Overlay Transparency", min_value=0.20, max_value=0.80, value=0.45, step=0.05)
+    enable_ultra = st.checkbox("Dual-Engine Ultra Precision", value=True,
+                               help="Fuses 0.9784 Dice cortical bone envelope with multi-scale bilateral symmetry TTA.")
     enable_tta = st.checkbox("Test-Time Augmentation (TTA)", value=True,
                              help="Multi-angle averaging for noise elimination and smoother anatomical contours.")
 
@@ -274,28 +277,38 @@ if img_gray is not None:
     h, w = img_gray.shape[:2]
 
     with st.spinner("Executing anatomical bone segmentation and landmark recognition..."):
-        # 1. Multi-class anatomical recognition
-        multi_mask = np.zeros((h, w), dtype=np.uint8)
-        if pelvis_model is not None:
-            resized_in = cv2.resize(preprocess_radiograph(img_gray), (512, 512), interpolation=cv2.INTER_LINEAR)
-            t_in = torch.from_numpy(resized_in).float().unsqueeze(0).unsqueeze(0).to(device) / 255.0
-            with torch.no_grad():
-                with torch.amp.autocast("cuda", enabled=(device.type == "cuda")):
-                    out_p = pelvis_model(t_in)
-                pred_p = out_p.argmax(dim=1)[0].cpu().numpy()
-            multi_mask = cv2.resize(pred_p.astype(np.uint8), (w, h), interpolation=cv2.INTER_NEAREST)
+        if enable_ultra and pelvis_model is not None:
+            multi_mask, bone_mask = predict_ultra_precision_pelvis(
+                bin_model=bin_model,
+                pelvis_model=pelvis_model,
+                img_gray=img_gray,
+                device=device,
+                confidence_th=confidence_th,
+                multi_scale=True,
+                use_bilateral_tta=enable_tta
+            )
+        else:
+            # Standard single-model fallback
+            multi_mask = np.zeros((h, w), dtype=np.uint8)
+            if pelvis_model is not None:
+                resized_in = cv2.resize(preprocess_radiograph(img_gray), (512, 512), interpolation=cv2.INTER_LINEAR)
+                t_in = torch.from_numpy(resized_in).float().unsqueeze(0).unsqueeze(0).to(device) / 255.0
+                with torch.no_grad():
+                    with torch.amp.autocast("cuda", enabled=(device.type == "cuda")):
+                        out_p = pelvis_model(t_in)
+                    pred_p = out_p.argmax(dim=1)[0].cpu().numpy()
+                multi_mask = cv2.resize(pred_p.astype(np.uint8), (w, h), interpolation=cv2.INTER_NEAREST)
 
-        # Apply Anatomical Prior Regularization (Sacrum gas-pocket closure & cavity smoothing)
-        multi_mask = regularize_anatomical_mask(multi_mask)
+            # Apply Anatomical Prior Regularization (Sacrum gas-pocket closure & cavity smoothing)
+            multi_mask = regularize_anatomical_mask(multi_mask)
 
-        # 2. Derive true anatomical bone mask EXCLUDING the Pelvic Brim aperture (class 13)
-        bone_mask = np.zeros((h, w), dtype=np.uint8)
-        for c in range(1, 19):
-            if c != 13: # exclude pelvic cavity hole
-                bone_mask[multi_mask == c] = 255
+            # Derive true anatomical bone mask EXCLUDING the Pelvic Brim aperture (class 13)
+            bone_mask = np.zeros((h, w), dtype=np.uint8)
+            for c in range(1, 19):
+                if c != 13:
+                    bone_mask[multi_mask == c] = 255
 
-        # Edge-guided snapping to real cortical margins
-        bone_mask = refine_mask_with_edges(bone_mask.astype(np.float32) / 255.0, img_gray, threshold=confidence_th)
+            bone_mask = refine_mask_with_edges(bone_mask.astype(np.float32) / 255.0, img_gray, threshold=confidence_th)
 
     # Metrics
     bone_pixels = np.count_nonzero(bone_mask)
