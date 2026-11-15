@@ -24,6 +24,9 @@ import torch
 
 # Ensure local imports
 sys.path.append(str(Path(__file__).parent))
+import importlib
+import medical_engine
+importlib.reload(medical_engine)
 from medical_engine import (
     CLASS_NAMES,
     COLOR_PALETTE,
