@@ -512,12 +512,12 @@ def compute_femur_orthopedic_morphometry(
     box_pts = np.array([p1, p2, p3, p4], dtype=np.int32)
     cv2.polylines(vis, [box_pts], isClosed=True, color=cyan, thickness=2, lineType=cv2.LINE_AA)
 
-    # In-situ DEXA Box Dimension Label
+    # In-situ DEXA Box Dimension Label (both mm/cm and px)
     top_y = min(p1[1], p2[1], p3[1], p4[1])
     top_x = min(p1[0], p2[0], p3[0], p4[0])
-    dexa_lbl = f"DEXA: {box_w_mm:.1f}x{box_h_mm:.1f}mm"
+    dexa_lbl = f"DEXA: {box_w_mm:.1f}x{box_h_mm:.1f}mm ({int(box_w)}x{int(box_h)}px)"
     cv2.putText(vis, dexa_lbl, (max(6, int(top_x)), max(16, int(top_y) - 6)),
-                cv2.FONT_HERSHEY_SIMPLEX, 0.40, cyan, 1, cv2.LINE_AA)
+                cv2.FONT_HERSHEY_SIMPLEX, 0.38, cyan, 1, cv2.LINE_AA)
 
     # D. Trigonometric Angle Projection Wedge
     cv2.polylines(vis, [np.array([[hx, hy], [ix, iy], [p_s1[0], p_s1[1]]], dtype=np.int32)],
@@ -526,16 +526,16 @@ def compute_femur_orthopedic_morphometry(
     # E. Femoral Head Center of Rotation Circle & Dot
     cv2.circle(vis, head_pt, 4, (255, 255, 255), -1, cv2.LINE_AA)
     cv2.circle(vis, head_pt, int(r_head), (255, 255, 255), 1, cv2.LINE_AA)
-    head_lbl = f"Head: {d_head_mm:.1f}mm"
+    head_lbl = f"Head: {d_head_mm:.1f}mm ({int(2*r_head)}px)"
     cv2.putText(vis, head_lbl, (max(6, int(hx - r_head)), max(16, int(hy - r_head) - 6)),
-                cv2.FONT_HERSHEY_SIMPLEX, 0.40, (255, 255, 255), 1, cv2.LINE_AA)
+                cv2.FONT_HERSHEY_SIMPLEX, 0.38, (255, 255, 255), 1, cv2.LINE_AA)
 
-    # F. High-Contrast Anatomical Scorecard Badge (mm & cm)
-    badge_w = min(cw - 16, 420)
+    # F. High-Contrast Anatomical Scorecard Badge (Dual: mm/cm & px)
+    badge_w = min(cw - 16, 460)
     cv2.rectangle(vis, (8, ch - 44), (8 + badge_w, ch - 8), (15, 23, 42), -1)
     cv2.rectangle(vis, (8, ch - 44), (8 + badge_w, ch - 8), (2, 132, 199), 1)
-    badge_txt = f"NSA: {nsa_deg:.1f}° ({nsa_status}) | Neck: {neck_w_mm:.1f}mm ({neck_w_cm:.2f}cm)"
-    cv2.putText(vis, badge_txt, (14, ch - 20), cv2.FONT_HERSHEY_SIMPLEX, 0.42, (255, 255, 255), 1, cv2.LINE_AA)
+    badge_txt = f"NSA: {nsa_deg:.1f}° ({nsa_status}) | Neck: {neck_w_mm:.1f}mm ({neck_w_cm:.2f}cm / {int(neck_w)}px)"
+    cv2.putText(vis, badge_txt, (14, ch - 20), cv2.FONT_HERSHEY_SIMPLEX, 0.40, (255, 255, 255), 1, cv2.LINE_AA)
 
     return {
         "status": "SUCCESS",

@@ -573,28 +573,30 @@ if img_gray is not None:
     st.markdown("#### 📐 2. Orthopedic Morphometry & CCD Angle Calculation (NSA & DEXA Box)")
     st.caption("Quantitative geometric axis analysis: 🟡 Cortical Contour | 🔷 Cyan Neck & Shaft Axes | 🔷 DEXA Isthmus Box | ⚪ Center of Rotation")
 
-    def format_dim(mm_val, mode):
+    def format_dim(mm_val, px_val=None, mode="Dual Format (mm & cm)"):
         if mm_val is None:
             return "N/A"
         cm_val = mm_val / 10.0
+        px_suffix = f" | {int(px_val)} px" if px_val is not None else ""
         if mode == "Millimeters (mm)":
-            return f"{mm_val:.1f} mm"
+            return f"{mm_val:.1f} mm{px_suffix}"
         elif mode == "Centimeters (cm)":
-            return f"{cm_val:.2f} cm"
+            return f"{cm_val:.2f} cm{px_suffix}"
         else:
-            return f"{mm_val:.1f} mm ({cm_val:.2f} cm)"
+            return f"{mm_val:.1f} mm ({cm_val:.2f} cm{px_suffix})"
 
-    def format_box_dim(w_mm, h_mm, mode):
+    def format_box_dim(w_mm, h_mm, w_px=None, h_px=None, mode="Dual Format (mm & cm)"):
         if w_mm is None or h_mm is None:
             return "N/A"
         w_cm = w_mm / 10.0
         h_cm = h_mm / 10.0
+        px_suffix = f" | {int(w_px)} × {int(h_px)} px" if (w_px is not None and h_px is not None) else ""
         if mode == "Millimeters (mm)":
-            return f"{w_mm:.1f} × {h_mm:.1f} mm"
+            return f"{w_mm:.1f} × {h_mm:.1f} mm{px_suffix}"
         elif mode == "Centimeters (cm)":
-            return f"{w_cm:.2f} × {h_cm:.2f} cm"
+            return f"{w_cm:.2f} × {h_cm:.2f} cm{px_suffix}"
         else:
-            return f"{w_mm:.1f}×{h_mm:.1f} mm ({w_cm:.2f}×{h_cm:.2f} cm)"
+            return f"{w_mm:.1f}×{h_mm:.1f} mm ({w_cm:.2f}×{h_cm:.2f} cm{px_suffix})"
 
     morph_c1, morph_c2 = st.columns(2)
     with morph_c1:
@@ -602,22 +604,24 @@ if img_gray is not None:
         if r_roi.get("present") and "morphometry_overlay_bgr" in r_roi:
             st.image(cv2.cvtColor(r_roi["morphometry_overlay_bgr"], cv2.COLOR_BGR2RGB), use_container_width=True)
             
-            # Clinical Morphometric Scorecards (Physical Dimensions in mm / cm)
+            # Clinical Morphometric Scorecards (Dual Output: mm, cm & px)
             if r_roi.get("nsa_deg") is not None:
                 m_c1, m_c2, m_c3 = st.columns(3)
                 with m_c1:
                     st.metric("Neck-Shaft Angle (NSA)", f"{r_roi['nsa_deg']:.1f}°")
                     st.caption(f"**Classification:** {r_roi.get('nsa_status', 'N/A')}")
                 with m_c2:
-                    st.metric("Minimal Neck Width", format_dim(r_roi.get("neck_width_mm"), unit_display))
-                    st.caption(f"Isthmus ({format_dim(r_roi.get('neck_width_mm'), unit_display)})")
+                    st.metric("Minimal Neck Width", format_dim(r_roi.get("neck_width_mm"), r_roi.get("neck_width_px"), unit_display))
+                    st.caption(f"Isthmus: {r_roi.get('neck_width_mm', 0):.1f} mm / {r_roi.get('neck_width_cm', 0):.2f} cm / {int(r_roi.get('neck_width_px', 0))} px")
                 with m_c3:
-                    st.metric("Femoral Head Ø", format_dim(r_roi.get("head_diameter_mm"), unit_display))
-                    st.caption(f"Radius: {format_dim(r_roi.get('head_radius_mm'), unit_display)} | CWR: {r_roi.get('cortical_ratio', 0.82):.2f}")
+                    st.metric("Femoral Head Ø", format_dim(r_roi.get("head_diameter_mm"), r_roi.get("head_radius_px", 0)*2, unit_display))
+                    st.caption(f"Radius: {format_dim(r_roi.get('head_radius_mm'), r_roi.get('head_radius_px'), unit_display)} | CWR: {r_roi.get('cortical_ratio', 0.82):.2f}")
 
+                box_wp = r_roi.get('dexa_box_w_px', r_roi.get('neck_width_px', 0) * 1.12)
+                box_hp = r_roi.get('dexa_box_h_px', r_roi.get('neck_width_px', 0) * 0.65)
                 st.markdown(
                     f"<div style='background-color: var(--secondary-background-color); border: 1.5px solid #0284C7; border-radius: 6px; padding: 6px 12px; margin-top: 4px; margin-bottom: 8px; font-size: 0.88rem;'>"
-                    f"🔷 <b>DEXA Neck ROI Box:</b> {format_box_dim(r_roi.get('dexa_box_w_mm'), r_roi.get('dexa_box_h_mm'), unit_display)} &nbsp;|&nbsp; "
+                    f"🔷 <b>DEXA Neck ROI Box:</b> {format_box_dim(r_roi.get('dexa_box_w_mm'), r_roi.get('dexa_box_h_mm'), box_wp, box_hp, unit_display)} &nbsp;|&nbsp; "
                     f"<b>Calibration Scale:</b> {r_roi.get('pixel_spacing_mm', 0.175):.3f} mm/px"
                     f"</div>",
                     unsafe_allow_html=True
@@ -633,22 +637,24 @@ if img_gray is not None:
         if l_roi.get("present") and "morphometry_overlay_bgr" in l_roi:
             st.image(cv2.cvtColor(l_roi["morphometry_overlay_bgr"], cv2.COLOR_BGR2RGB), use_container_width=True)
             
-            # Clinical Morphometric Scorecards (Physical Dimensions in mm / cm)
+            # Clinical Morphometric Scorecards (Dual Output: mm, cm & px)
             if l_roi.get("nsa_deg") is not None:
                 m_c1, m_c2, m_c3 = st.columns(3)
                 with m_c1:
                     st.metric("Neck-Shaft Angle (NSA)", f"{l_roi['nsa_deg']:.1f}°")
                     st.caption(f"**Classification:** {l_roi.get('nsa_status', 'N/A')}")
                 with m_c2:
-                    st.metric("Minimal Neck Width", format_dim(l_roi.get("neck_width_mm"), unit_display))
-                    st.caption(f"Isthmus ({format_dim(l_roi.get('neck_width_mm'), unit_display)})")
+                    st.metric("Minimal Neck Width", format_dim(l_roi.get("neck_width_mm"), l_roi.get("neck_width_px"), unit_display))
+                    st.caption(f"Isthmus: {l_roi.get('neck_width_mm', 0):.1f} mm / {l_roi.get('neck_width_cm', 0):.2f} cm / {int(l_roi.get('neck_width_px', 0))} px")
                 with m_c3:
-                    st.metric("Femoral Head Ø", format_dim(l_roi.get("head_diameter_mm"), unit_display))
-                    st.caption(f"Radius: {format_dim(l_roi.get('head_radius_mm'), unit_display)} | CWR: {l_roi.get('cortical_ratio', 0.82):.2f}")
+                    st.metric("Femoral Head Ø", format_dim(l_roi.get("head_diameter_mm"), l_roi.get("head_radius_px", 0)*2, unit_display))
+                    st.caption(f"Radius: {format_dim(l_roi.get('head_radius_mm'), l_roi.get('head_radius_px'), unit_display)} | CWR: {l_roi.get('cortical_ratio', 0.82):.2f}")
 
+                box_wp_l = l_roi.get('dexa_box_w_px', l_roi.get('neck_width_px', 0) * 1.12)
+                box_hp_l = l_roi.get('dexa_box_h_px', l_roi.get('neck_width_px', 0) * 0.65)
                 st.markdown(
                     f"<div style='background-color: var(--secondary-background-color); border: 1.5px solid #0284C7; border-radius: 6px; padding: 6px 12px; margin-top: 4px; margin-bottom: 8px; font-size: 0.88rem;'>"
-                    f"🔷 <b>DEXA Neck ROI Box:</b> {format_box_dim(l_roi.get('dexa_box_w_mm'), l_roi.get('dexa_box_h_mm'), unit_display)} &nbsp;|&nbsp; "
+                    f"🔷 <b>DEXA Neck ROI Box:</b> {format_box_dim(l_roi.get('dexa_box_w_mm'), l_roi.get('dexa_box_h_mm'), box_wp_l, box_hp_l, unit_display)} &nbsp;|&nbsp; "
                     f"<b>Calibration Scale:</b> {l_roi.get('pixel_spacing_mm', 0.175):.3f} mm/px"
                     f"</div>",
                     unsafe_allow_html=True
@@ -678,20 +684,22 @@ if img_gray is not None:
     t_c1, t_c2 = st.columns([1, 1])
 
     with t_c1:
-        st.markdown("#### Quantitative Structure Inventory")
+        st.markdown("#### Quantitative Structure Inventory (Dual: cm² & px)")
         rows = []
         for cname in CLASS_NAMES[1:]:
             s_data = stats.get(cname, {})
+            a_px = s_data.get('area', 0)
+            a_cm2 = a_px * (pixel_spacing / 10.0) ** 2 if a_px > 0 else 0.0
             rows.append({
                 "Landmark": cname,
                 "Status": "Identified" if s_data.get("present") else "Not Visualized",
-                "Area (px)": f"{s_data.get('area', 0):,}",
+                "Area (cm² / px)": f"{a_cm2:.2f} cm² ({a_px:,} px)" if a_px > 0 else "-",
                 "% Bone": f"{s_data.get('pct_of_bone', 0.0):.2f}%"
             })
         st.dataframe(pd.DataFrame(rows), use_container_width=True, hide_index=True, height=360)
 
     with t_c2:
-        st.markdown("#### Bilateral Symmetry Assessment")
+        st.markdown("#### Bilateral Symmetry Assessment (Dual: cm² & px)")
         pairs = [
             ("Femoral Shaft / Head", "FemurL", "FemurR"),
             ("Iliac Wing", "IliumL", "IliumR"),
@@ -704,6 +712,8 @@ if img_gray is not None:
         for feat, l_key, r_key in pairs:
             la = stats.get(l_key, {}).get("area", 0)
             ra = stats.get(r_key, {}).get("area", 0)
+            la_cm2 = la * (pixel_spacing / 10.0) ** 2
+            ra_cm2 = ra * (pixel_spacing / 10.0) ** 2
             if la > 0 and ra > 0:
                 r_val = la / ra
                 assess = "Balanced" if 0.88 <= r_val <= 1.12 else "Asymmetric"
@@ -713,8 +723,8 @@ if img_gray is not None:
                 assess = "Partial"
             sym_rows.append({
                 "Anatomical Feature": feat,
-                "Left Area": f"{la:,}" if la > 0 else "N/A",
-                "Right Area": f"{ra:,}" if ra > 0 else "N/A",
+                "Left Area (cm² / px)": f"{la_cm2:.2f} cm² ({la:,} px)" if la > 0 else "N/A",
+                "Right Area (cm² / px)": f"{ra_cm2:.2f} cm² ({ra:,} px)" if ra > 0 else "N/A",
                 "L/R Ratio": r_text,
                 "Clinical Assessment": assess
             })

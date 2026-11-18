@@ -228,15 +228,15 @@ def generate_pdf_report(
         story.append(RLImage(trip_path, width=disp_tw, height=disp_th))
         story.append(Spacer(1, 12))
 
-    # 4. Quantitative Table (Physical Metrics in cm² & mm)
+    # 4. Quantitative Table (Physical Metrics & Pixels Dual Display)
     story.append(Paragraph(f"2. QUANTITATIVE ANATOMICAL STRUCTURE INVENTORY (Scale: {spacing:.3f} mm/px)", heading_style))
 
     headers = [
         Paragraph("<b>Structure Name</b>", cell_bold),
         Paragraph("<b>Status</b>", cell_bold),
-        Paragraph("<b>Area (cm²)</b>", cell_bold),
+        Paragraph("<b>Area (cm² / px)</b>", cell_bold),
         Paragraph("<b>Bone Mass %</b>", cell_bold),
-        Paragraph("<b>Bounding Box (mm) [W × H]</b>", cell_bold),
+        Paragraph("<b>Bounding Box (mm / px) [W × H]</b>", cell_bold),
     ]
     table_rows = [headers]
 
@@ -246,17 +246,17 @@ def generate_pdf_report(
         status_text = "<font color='green'><b>Identified</b></font>" if present else "<font color='gray'>Not Visualized</font>"
         area_px = info.get('area', 0)
         area_cm2 = (area_px * (spacing / 10.0) ** 2) if present else 0.0
-        area_val = f"{area_cm2:.2f} cm²" if present else "-"
+        area_val = f"{area_cm2:.2f} cm² ({area_px:,} px)" if present else "-"
         pct_val = f"{info.get('pct_of_bone', 0.0):.2f}%" if present else "-"
         
-        # Parse bbox to mm
+        # Parse bbox to mm and px
         bbox_str = str(info.get('bbox', '-'))
         if present and "[" in bbox_str:
             try:
                 parts = [int(p.strip()) for p in bbox_str.strip("[]").split(",")]
                 dim_w_mm = parts[2] * spacing
                 dim_h_mm = parts[3] * spacing
-                bbox_val = f"{dim_w_mm:.1f} × {dim_h_mm:.1f} mm"
+                bbox_val = f"{dim_w_mm:.1f}×{dim_h_mm:.1f} mm ({parts[2]}×{parts[3]} px)"
             except Exception:
                 bbox_val = bbox_str
         else:
@@ -270,7 +270,7 @@ def generate_pdf_report(
             Paragraph(bbox_val, cell_style),
         ])
 
-    quant_table = Table(table_rows, colWidths=[120, 90, 80, 80, 170])
+    quant_table = Table(table_rows, colWidths=[110, 85, 110, 75, 160])
     quant_table.setStyle(TableStyle([
         ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#E2E8F0")),
         ("GRID", (0, 0), (-1, -1), 0.5, colors.HexColor("#CBD5E0")),
@@ -280,7 +280,7 @@ def generate_pdf_report(
     story.append(quant_table)
     story.append(Spacer(1, 12))
 
-    # 5. Bilateral Symmetry Index (Physical cm²)
+    # 5. Bilateral Symmetry Index (Physical cm² & px)
     story.append(Paragraph("3. BILATERAL SYMMETRY ANALYSIS", heading_style))
 
     pairs = [
@@ -294,8 +294,8 @@ def generate_pdf_report(
 
     sym_headers = [
         Paragraph("<b>Bilateral Feature</b>", cell_bold),
-        Paragraph("<b>Left Area (cm²)</b>", cell_bold),
-        Paragraph("<b>Right Area (cm²)</b>", cell_bold),
+        Paragraph("<b>Left Area (cm² / px)</b>", cell_bold),
+        Paragraph("<b>Right Area (cm² / px)</b>", cell_bold),
         Paragraph("<b>L/R Area Ratio</b>", cell_bold),
         Paragraph("<b>Symmetry Assessment</b>", cell_bold),
     ]
@@ -318,13 +318,13 @@ def generate_pdf_report(
 
         sym_rows.append([
             Paragraph(feat, cell_style),
-            Paragraph(f"{l_area_cm2:.2f} cm²" if l_area_px > 0 else "-", cell_style),
-            Paragraph(f"{r_area_cm2:.2f} cm²" if r_area_px > 0 else "-", cell_style),
+            Paragraph(f"{l_area_cm2:.2f} cm² ({l_area_px:,} px)" if l_area_px > 0 else "-", cell_style),
+            Paragraph(f"{r_area_cm2:.2f} cm² ({r_area_px:,} px)" if r_area_px > 0 else "-", cell_style),
             Paragraph(ratio_str, cell_style),
             Paragraph(status, cell_style),
         ])
 
-    sym_table = Table(sym_rows, colWidths=[140, 100, 100, 90, 110])
+    sym_table = Table(sym_rows, colWidths=[130, 110, 110, 80, 110])
     sym_table.setStyle(TableStyle([
         ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#E2E8F0")),
         ("GRID", (0, 0), (-1, -1), 0.5, colors.HexColor("#CBD5E0")),
@@ -401,12 +401,14 @@ def generate_pdf_report(
         for side in ["Right", "Left"]:
             r_info = femur_rois.get(side, {})
             if r_info.get("present"):
-                w_mm = r_info.get('width_px', 0) * spacing
-                h_mm = r_info.get('height_px', 0) * spacing
+                w_px = r_info.get('width_px', 0)
+                h_px = r_info.get('height_px', 0)
+                w_mm = w_px * spacing
+                h_mm = h_px * spacing
                 w_cm = w_mm / 10.0
                 h_cm = h_mm / 10.0
                 anat_caps.append(Paragraph(
-                    f"<b>{side} Femur Field:</b> <b>{w_mm:.1f} × {h_mm:.1f} mm</b> ({w_cm:.1f} × {h_cm:.1f} cm)<br/>"
+                    f"<b>{side} Femur Field:</b> <b>{w_mm:.1f} × {h_mm:.1f} mm</b> ({w_cm:.1f} × {h_cm:.1f} cm | {w_px} × {h_px} px)<br/>"
                     f"<font color='#0284C7'>■</font> Shaft/Head &nbsp;<font color='#16A34A'>■</font> Greater Tr. &nbsp;<font color='#9333EA'>■</font> Lesser Tr.",
                     cell_style
                 ))
@@ -438,36 +440,45 @@ def generate_pdf_report(
                 morph_cells.append(Paragraph(f"<i>{side} Femur Morphometry Not Visualized</i>", cell_style))
         roi_table_rows.append(morph_cells)
 
-        # Captions for Morphometry Views (Exclusively mm and cm format)
+        # Captions for Morphometry Views (Dual Output: mm, cm & px)
         morph_caps = []
         for side in ["Right", "Left"]:
             r_info = femur_rois.get(side, {})
             if r_info.get("present") and r_info.get("nsa_deg") is not None:
                 nsa_val = r_info.get("nsa_deg", 0)
                 nsa_st = r_info.get("nsa_status", "N/A")
+                neck_w_px = r_info.get("neck_width_px", 0)
                 neck_w_mm = r_info.get("neck_width_mm")
                 if neck_w_mm is None or neck_w_mm == 0:
-                    neck_w_mm = r_info.get("neck_width_px", 0) * spacing
+                    neck_w_mm = neck_w_px * spacing
                 neck_w_cm = neck_w_mm / 10.0
 
+                head_r_px = r_info.get("head_radius_px", 0)
+                head_d_px = int(head_r_px * 2)
                 head_d_mm = r_info.get("head_diameter_mm")
                 if head_d_mm is None or head_d_mm == 0:
-                    head_d_mm = r_info.get("head_radius_px", 0) * 2.0 * spacing
+                    head_d_mm = head_d_px * spacing
                 head_d_cm = head_d_mm / 10.0
+                head_r_mm = head_d_mm / 2.0
+                head_r_cm = head_r_mm / 10.0
 
+                box_w_px = int(r_info.get("dexa_box_w_px", neck_w_px * 1.12))
+                box_h_px = int(r_info.get("dexa_box_h_px", neck_w_px * 0.65))
                 box_w_mm = r_info.get("dexa_box_w_mm")
                 box_h_mm = r_info.get("dexa_box_h_mm")
                 if box_w_mm is None or box_w_mm == 0:
-                    box_w_mm = r_info.get("neck_width_px", 0) * 1.12 * spacing
-                    box_h_mm = r_info.get("neck_width_px", 0) * 0.65 * spacing
+                    box_w_mm = box_w_px * spacing
+                    box_h_mm = box_h_px * spacing
+                box_w_cm = box_w_mm / 10.0
+                box_h_cm = box_h_mm / 10.0
 
                 cwr = r_info.get("cortical_ratio", 0.82)
-                box_str = f"<br/>DEXA ROI Box: <b>{box_w_mm:.1f} × {box_h_mm:.1f} mm</b> ({box_w_mm/10.0:.2f} × {box_h_mm/10.0:.2f} cm)"
+                box_str = f"<br/>DEXA ROI Box: <b>{box_w_mm:.1f} × {box_h_mm:.1f} mm</b> ({box_w_cm:.2f} × {box_h_cm:.2f} cm | {box_w_px} × {box_h_px} px)"
 
                 morph_caps.append(Paragraph(
                     f"<b>NSA (CCD Angle): {nsa_val:.1f}°</b> [{nsa_st}]<br/>"
-                    f"Minimal Neck Width: <b>{neck_w_mm:.1f} mm</b> ({neck_w_cm:.2f} cm) | CWR: <b>{cwr:.2f}</b><br/>"
-                    f"Femoral Head Ø: <b>{head_d_mm:.1f} mm</b> ({head_d_cm:.2f} cm){box_str}",
+                    f"Minimal Neck Width: <b>{neck_w_mm:.1f} mm</b> ({neck_w_cm:.2f} cm | {int(neck_w_px)} px) | CWR: <b>{cwr:.2f}</b><br/>"
+                    f"Femoral Head Ø: <b>{head_d_mm:.1f} mm</b> ({head_d_cm:.2f} cm | {head_d_px} px) [R: {head_r_mm:.1f} mm / {head_r_cm:.2f} cm / {int(head_r_px)} px]{box_str}",
                     cell_style
                 ))
             else:
