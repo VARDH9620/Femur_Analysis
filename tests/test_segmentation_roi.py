@@ -1,0 +1,124 @@
+"""Unit tests for Objective 3: segmentation.py and roi.py."""
+
+import sys
+from pathlib import Path
+
+import cv2
+import numpy as np
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from roi import extract_side_rois_and_measurements
+from segmentation import (
+    compute_side_segmentation_confidence,
+    extract_femur_side_masks,
+    segment_baseline_threshold,
+)
+
+
+def _synthetic_pelvis_with_masks(h: int = 400, w: int = 500, include_left: bool = True):
+    img = np.full((h, w), 25, dtype=np.uint8)
+    multi = np.zeros((h, w), dtype=np.uint8)
+
+    # Patient Right (image left)
+    cv2.rectangle(img, (80, 150), (140, 350), 195, -1)
+    cv2.circle(img, (145, 145), 30, 210, -1)
+    cv2.rectangle(multi, (80, 150), (140, 350), 4, -1)
+    cv2.circle(multi, (145, 145), 30, 4, -1)
+    cv2.rectangle(multi, (72, 175), (96, 220), 6, -1)
+    cv2.rectangle(multi, (125, 225), (145, 255), 12, -1)
+
+    if include_left:
+        # Patient Left (image right)
+        cv2.rectangle(img, (360, 150), (420, 350), 195, -1)
+        cv2.circle(img, (355, 145), 30, 210, -1)
+        cv2.rectangle(multi, (360, 150), (420, 350), 3, -1)
+        cv2.circle(multi, (355, 145), 30, 3, -1)
+        cv2.rectangle(multi, (404, 175), (428, 220), 5, -1)
+        cv2.rectangle(multi, (355, 225), (375, 255), 11, -1)
+
+    return img, multi
+
+
+def test_baseline_threshold_segmentation():
+    img, _ = _synthetic_pelvis_with_masks()
+    otsu = segment_baseline_threshold(img, method="otsu")
+    adap = segment_baseline_threshold(img, method="adaptive")
+    assert otsu.dtype == np.uint8 and otsu.shape == img.shape
+    assert set(np.unique(otsu)).issubset({0, 255})
+    assert np.count_nonzero(otsu) > 0
+    assert np.count_nonzero(adap) > 0
+
+
+def test_segmentation_confidence_range_and_low_prob_fraction():
+    _, multi = _synthetic_pelvis_with_masks()
+    h, w = multi.shape
+    prob_multi = np.zeros((19, h, w), dtype=np.float32)
+    # High confidence on Right (0.90), lower confidence on Left (0.50)
+    prob_multi[4, multi == 4] = 0.90
+    prob_multi[6, multi == 6] = 0.85
+    prob_multi[12, multi == 12] = 0.85
+    prob_multi[3, multi == 3] = 0.50
+    prob_multi[5, multi == 5] = 0.50
+    prob_multi[11, multi == 11] = 0.50
+
+    conf_r = compute_side_segmentation_confidence(multi, prob_multi, "Right")
+    conf_l = compute_side_segmentation_confidence(multi, prob_multi, "Left")
+
+    assert 0.0 <= conf_r["confidence"] <= 1.0
+    assert 0.0 <= conf_l["confidence"] <= 1.0
+    assert conf_r["confidence"] > conf_l["confidence"]
+    assert conf_r["low_conf_fraction"] == 0.0
+    assert conf_l["low_conf_fraction"] == 1.0
+
+
+def test_roi_extraction_three_sub_rois_and_lossless_png(tmp_path):
+    img, multi = _synthetic_pelvis_with_masks()
+    img_bgr = cv2.cvtColor(img, cv2.COLOR_GRAY2BGR)
+    res = extract_side_rois_and_measurements(
+        img_bgr, multi, pixel_spacing_mm=0.175, save_dir=tmp_path, case_id="test01"
+    )
+
+    for side in ("Right", "Left"):
+        s = res[side]
+        assert s["present"] is True
+        assert s["head_roi"] is not None
+        assert s["neck_roi"] is not None
+        assert s["trochanter_roi"] is not None
+        assert s["femoral_perimeter_px"] > 0
+        assert s["femoral_perimeter_mm"] > 0
+        assert s["femoral_area_cm2"] > 0
+        assert s["head_diameter_mm"] > 0
+        assert s["neck_width_mm"] > 0
+
+        for k in ("combined_png_path",):
+            assert Path(s[k]).exists()
+        for roi_k in ("head_roi", "neck_roi", "trochanter_roi"):
+            png_p = Path(s[roi_k]["png_path"])
+            assert png_p.exists()
+            loaded = cv2.imread(str(png_p), cv2.IMREAD_UNCHANGED)
+            assert loaded.shape == s[roi_k]["crop_bgr"].shape
+
+    sym = res["symmetry"]
+    for key in ("area", "head_diameter", "neck_width", "perimeter"):
+        assert sym[key]["ratio"] is not None
+        assert sym[key]["status"] in ("Balanced", "Asymmetric")
+
+
+def test_roi_edge_cases_empty_and_border_touching():
+    img, multi = _synthetic_pelvis_with_masks(include_left=False)
+    # Force Right femur to touch left & bottom image border
+    multi[350:400, 0:40] = 4
+    img_bgr = cv2.cvtColor(img, cv2.COLOR_GRAY2BGR)
+
+    res = extract_side_rois_and_measurements(img_bgr, multi)
+    assert res["Left"]["present"] is False
+    assert res["Right"]["present"] is True
+    assert res["Right"]["touches_border"] is True
+    assert "bottom" in res["Right"]["border_edges"] or "left" in res["Right"]["border_edges"]
+    assert res["symmetry"]["area"]["status"] == "Unilateral / N/A"
+
+    # Extract side masks helper
+    side_masks = extract_femur_side_masks(multi)
+    assert np.count_nonzero(side_masks["Right"]) > 0
+    assert np.count_nonzero(side_masks["Left"]) == 0

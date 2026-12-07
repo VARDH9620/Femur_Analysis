@@ -59,6 +59,11 @@ def generate_pdf_report(
     qa_results: Optional[Dict] = None,
     femur_rois: Optional[Dict] = None,
     pixel_spacing_mm: Union[float, str] = 0.175,
+    preprocessing_info: Optional[Dict] = None,
+    confidence_info: Optional[Dict] = None,
+    roi_measurements: Optional[Dict] = None,
+    reviewer_decision: Optional[Dict] = None,
+    include_advanced_nsa: bool = True,
 ) -> str:
     """Generate a medical document report PDF."""
     doc = SimpleDocTemplate(
@@ -475,12 +480,19 @@ def generate_pdf_report(
                 cwr = r_info.get("cortical_ratio", 0.82)
                 box_str = f"<br/>DEXA ROI Box: <b>{box_w_mm:.1f} × {box_h_mm:.1f} mm</b> ({box_w_cm:.2f} × {box_h_cm:.2f} cm | {box_w_px} × {box_h_px} px)"
 
-                morph_caps.append(Paragraph(
-                    f"<b>NSA (CCD Angle): {nsa_val:.1f}°</b> [{nsa_st}]<br/>"
-                    f"Minimal Neck Width: <b>{neck_w_mm:.1f} mm</b> ({neck_w_cm:.2f} cm | {int(neck_w_px)} px) | CWR: <b>{cwr:.2f}</b><br/>"
-                    f"Femoral Head Ø: <b>{head_d_mm:.1f} mm</b> ({head_d_cm:.2f} cm | {head_d_px} px) [R: {head_r_mm:.1f} mm / {head_r_cm:.2f} cm / {int(head_r_px)} px]{box_str}",
-                    cell_style
-                ))
+                if include_advanced_nsa:
+                    morph_caps.append(Paragraph(
+                        f"<b>NSA (CCD Angle, Research-Only): {nsa_val:.1f}°</b> [{nsa_st}]<br/>"
+                        f"Minimal Neck Width: <b>{neck_w_mm:.1f} mm</b> ({neck_w_cm:.2f} cm | {int(neck_w_px)} px) | CWR: <b>{cwr:.2f}</b><br/>"
+                        f"Femoral Head Ø: <b>{head_d_mm:.1f} mm</b> ({head_d_cm:.2f} cm | {head_d_px} px) [R: {head_r_mm:.1f} mm / {head_r_cm:.2f} cm / {int(head_r_px)} px]{box_str}",
+                        cell_style
+                    ))
+                else:
+                    morph_caps.append(Paragraph(
+                        f"Minimal Neck Width: <b>{neck_w_mm:.1f} mm</b> ({neck_w_cm:.2f} cm | {int(neck_w_px)} px)<br/>"
+                        f"Femoral Head Ø: <b>{head_d_mm:.1f} mm</b> ({head_d_cm:.2f} cm | {head_d_px} px) [R: {head_r_mm:.1f} mm / {head_r_cm:.2f} cm / {int(head_r_px)} px]",
+                        cell_style
+                    ))
             else:
                 morph_caps.append(Paragraph("", cell_style))
         roi_table_rows.append(morph_caps)
@@ -497,11 +509,85 @@ def generate_pdf_report(
         story.append(roi_table)
         story.append(Spacer(1, 14))
 
+    # 6. Extended Objective 1-4 Summary (Basic Morphometry, Confidence, Quality & Reviewer Decision)
+    if roi_measurements is not None or confidence_info is not None or preprocessing_info is not None or reviewer_decision is not None:
+        story.append(Paragraph("6. PROXIMAL FEMUR BASIC MEASUREMENTS, CONFIDENCE & REVIEW", heading_style))
+
+        if roi_measurements is not None:
+            bm_rows = [[
+                Paragraph("<b>Side / Metric</b>", cell_bold),
+                Paragraph("<b>Head Ø (mm / px)</b>", cell_bold),
+                Paragraph("<b>Min Neck W (mm / px)</b>", cell_bold),
+                Paragraph("<b>Area (cm² / px)</b>", cell_bold),
+                Paragraph("<b>Perimeter (mm / px)</b>", cell_bold),
+                Paragraph("<b>Seg. Conf.</b>", cell_bold),
+            ]]
+            for side in ["Right", "Left"]:
+                s_m = roi_measurements.get(side, {})
+                c_m = (confidence_info or {}).get(side, {})
+                conf_str = f"{c_m.get('confidence', 0.0):.2f} (<0.6: {c_m.get('low_conf_fraction', 1.0)*100:.1f}%)" if confidence_info else "-"
+                if s_m.get("present"):
+                    bm_rows.append([
+                        Paragraph(f"Patient {side}", cell_bold),
+                        Paragraph(f"{s_m.get('head_diameter_mm', 0):.1f} mm ({s_m.get('head_diameter_px', 0):.0f} px)", cell_style),
+                        Paragraph(f"{s_m.get('neck_width_mm', 0):.1f} mm ({s_m.get('neck_width_px', 0):.0f} px)", cell_style),
+                        Paragraph(f"{s_m.get('femoral_area_cm2', 0):.2f} cm² ({s_m.get('femoral_area_px', 0):,} px)", cell_style),
+                        Paragraph(f"{s_m.get('femoral_perimeter_mm', 0):.1f} mm ({s_m.get('femoral_perimeter_px', 0):.0f} px)", cell_style),
+                        Paragraph(conf_str, cell_style),
+                    ])
+                else:
+                    bm_rows.append([
+                        Paragraph(f"Patient {side}", cell_bold),
+                        Paragraph("Not detected", cell_style),
+                        Paragraph("-", cell_style),
+                        Paragraph("-", cell_style),
+                        Paragraph("-", cell_style),
+                        Paragraph(conf_str, cell_style),
+                    ])
+            bm_table = Table(bm_rows, colWidths=[75, 95, 95, 100, 95, 80])
+            bm_table.setStyle(TableStyle([
+                ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#E2E8F0")),
+                ("GRID", (0, 0), (-1, -1), 0.5, colors.HexColor("#CBD5E0")),
+                ("PADDING", (0, 0), (-1, -1), 3),
+                ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor("#F7FAFC")]),
+            ]))
+            story.append(bm_table)
+            story.append(Spacer(1, 8))
+
+        if preprocessing_info is not None:
+            q_info = preprocessing_info.get("quality", {})
+            q_warns = q_info.get("warnings", [])
+            imp_flag = preprocessing_info.get("implant_suspected", False)
+            imp_pct = preprocessing_info.get("implant_area_pct", 0.0)
+            prep_lines = [
+                f"<b>Quality Gate:</b> {q_info.get('overall_status', 'N/A')} | "
+                f"Sharpness (Laplacian var): {q_info.get('sharpness_laplacian_var', 0):.1f} | "
+                f"Contrast (std): {q_info.get('contrast_std', 0):.1f} | "
+                f"Over/Underexposure: {q_info.get('overexposure_pct', 0):.1f}% / {q_info.get('underexposure_pct', 0):.1f}%",
+                f"<b>Artefacts:</b> Markers masked={preprocessing_info.get('markers_detected', 0)} | "
+                f"Border cropped={preprocessing_info.get('border_cropped', False)} | "
+                f"Implant suspected={'YES' if imp_flag else 'No'} ({imp_pct:.2f}% bone area)",
+            ]
+            if q_warns:
+                prep_lines.append("<b>Warnings:</b> " + "; ".join(q_warns))
+            story.append(Paragraph("<br/>".join(prep_lines), cell_style))
+            story.append(Spacer(1, 6))
+
+        if reviewer_decision is not None:
+            story.append(Paragraph(
+                f"<b>Human Reviewer Decision:</b> {reviewer_decision.get('decision', 'Needs review')} "
+                f"(Reviewer: {reviewer_decision.get('reviewer', 'N/A')})<br/>"
+                f"<b>Reviewer Notes:</b> {reviewer_decision.get('comment', '') or 'None'}",
+                cell_style,
+            ))
+            story.append(Spacer(1, 10))
+
     # Disclaimer
     disclaimer = (
-        "<b>RESEARCH PROTOTYPE DISCLAIMER:</b> This automated computer-aided detection "
-        "report is generated for research and educational investigation only. Measurements "
-        "are computed directly from digital pixel data. This report does not replace formal "
+        "<b>RESEARCH PROTOTYPE DISCLAIMER:</b> This automated computer-aided visualization "
+        "and morphometry report is generated for research and educational investigation only. "
+        "It does NOT perform osteoporosis diagnosis, BMD estimation, or T-score classification. "
+        "Measurements are computed directly from digital pixel data and do not replace formal "
         "radiological evaluation by a licensed radiologist or orthopedic specialist."
     )
     story.append(Paragraph(disclaimer, ParagraphStyle(

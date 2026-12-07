@@ -120,6 +120,40 @@ generate_pdf_report(
 )
 ```
 
+### 4. Run Quantitative Evaluation (Objectives 1–3)
+```powershell
+.\venv\Scripts\Activate.ps1
+python evaluate.py
+```
+Outputs `results.csv`, `segmentation_comparison.png`, `preprocessing_comparison.png`, and `evaluation_summary.json` to `outputs/evaluation/`.
+
+### 5. Run Unit Tests
+```powershell
+pytest tests/ -v
+```
+
+---
+
+## 📋 Mini-Project Objective Mapping
+
+| Objective | Requirement | Module / Function |
+|---|---|---|
+| **Objective 1** | Radiograph standardization, MONOCHROME1 inversion, 0.5–99.5% norm, border crop, marker `cv2.inpaint`, implant flag, CLAHE, quality gate | [preprocessing.py](preprocessing.py): `preprocess_pipeline`, `convert_to_grayscale`, `normalize_intensity`, `crop_uniform_borders`, `mask_border_markers`, `detect_metal_implant`, `apply_controlled_clahe`, `evaluate_quality_gate`, `render_preprocessing_comparison` |
+| **Objective 2** | Left/Right proximal-femur localisation (classes 3/4, 5/6, 11/12 + AP coordinate convention), YOLOv8 / intensity cross-check, L/R marker verification, unilateral handling, centroid error | [localisation.py](localisation.py): `localise_proximal_femora`, `localise_independent`, `derive_gt_centroids_from_mask19`, `compute_centroid_error` |
+| **Objective 3 (Seg)** | Dual-engine MONAI 2D U-Net + softmax confidence (`mean_prob`, `<0.6` fraction), classical Otsu/adaptive baseline, held-out test comparison | [segmentation.py](segmentation.py): `segment_pelvis_with_confidence`, `compute_side_segmentation_confidence`, `segment_baseline_threshold`, `extract_femur_side_masks`, `benchmark_segmentation_models`; [medical_engine.py](medical_engine.py): `predict_ultra_precision_pelvis`, `predict_bone_mask_industry` |
+| **Objective 3 (ROI & Metrics)** | Head (distance-transform max + circle), Neck (caliper sweep), Trochanteric & Combined ROIs in original frame, lossless PNGs, edge cases, basic measurements (`px`/`mm`/`cm²`) & perimeter (`cv2.arcLength`), symmetry (`0.85–1.15`) | [roi.py](roi.py): `extract_side_rois_and_measurements`; [medical_engine.py](medical_engine.py): `compute_femur_orthopedic_morphometry` |
+| **Objective 4** | 10-section research Streamlit dashboard, alpha slider, Head/Neck/Troch ROI tabs, confidence bars, quality/implant banners, AI QA + reviewer decision log, batch folder mode, CSV & extended PDF export, off-by-default NSA/CCD research toggle | [bone_web_gui.py](bone_web_gui.py), [pipeline_runner.py](pipeline_runner.py), [generate_bone_report.py](generate_bone_report.py) |
+| **Evaluation** | Held-out test Dice/IoU (U-Net vs baseline), centroid error (`px` & `mm`), mean stage timings | [evaluate.py](evaluate.py): `run_evaluation` |
+
+---
+
+## ⚠️ Assumptions & Limitations
+- **Research Visualization Only**: This tool does **not** estimate BMD, T-scores, or diagnose osteoporosis. All outputs carry research-only disclaimers.
+- **Pixel Calibration**: Physical measurements (`mm`, `cm²`) depend on either DICOM `PixelSpacing`, a selected detector preset (`0.175 mm/px` default), or the anatomical femoral-head auto-scale ($\varnothing 46\text{ mm}$ reference). Without verified DICOM spacing or a physical calibration phantom, `mm` values are approximate.
+- **YOLOv8 Cross-Check**: No trained YOLOv8 weights (`best_detection.pt`) are included and `ultralytics` is optional; Objective 2 automatically uses the classical intensity/connected-component fallback unless YOLO weights and `ultralytics` are provided.
+- **MONOCHROME1 Detection**: Automatic `MONOCHROME1` inversion relies on DICOM `PhotometricInterpretation` metadata or an explicit `photometric_interpretation="MONOCHROME1"` flag; standard PNG/JPG uploads are assumed to be `MONOCHROME2` (bright bone).
+- **2D Projection Geometry**: Femoral head diameter, neck width, area, and perimeter are 2D radiographic projections subject to patient rotation, flexion, and pelvic tilt.
+
 ---
 
 ## 🔒 Version Control & Rollback

@@ -1,0 +1,21 @@
+# Radiology AI Diagnostic Workstation - Root Dependencies
+# Tested in Python 3.13 + CUDA 12.4 (venv)
+
+torch>=2.5.0
+torchvision>=0.20.0
+monai>=1.3.0
+opencv-python>=4.8.0
+numpy>=1.24.0
+scipy>=1.10.0
+scikit-image>=0.21.0
+scikit-learn>=1.3.0
+pandas>=2.0.0
+matplotlib>=3.7.0
+Pillow>=10.0.0
+streamlit>=1.30.0
+reportlab>=4.0.0
+pydicom>=2.4.0
+pytest>=7.4.0
+
+# Optional (Objective 2 YOLOv8 detector when trained YOLO weights are supplied)
+# ultralytics>=8.0.0

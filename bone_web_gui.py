@@ -1,20 +1,18 @@
 #!/usr/bin/env python3
 """
-Bone AI Workstation - Industry-Grade Radiograph Analysis & Bone Segmentation
-Medical-Grade PACS Architecture with:
-1. High-Precision Edge-Guided Cortical Bone Segmentation (TTA + Edge-Snapping)
-2. Interactive Split Curtain PACS Comparison Slider
-3. 18-Class Anatomical Landmark Identification
-4. Quantitative Clinical Findings & Bilateral Symmetry Index
-5. 1-Click Official Medical PDF Diagnostic Report
+Radiology AI Diagnostic Workstation - Streamlit Research Dashboard
+Automated Side-Specific Proximal-Femur Localisation, Segmentation, and ROI Extraction.
+
+Research visualization tool only. Does NOT perform osteoporosis diagnosis.
 """
+
+from __future__ import annotations
 
 import os
 import sys
-import time
 import tempfile
 from pathlib import Path
-from typing import Dict, Tuple
+from typing import Any, Dict, Tuple
 
 import cv2
 import numpy as np
@@ -22,58 +20,56 @@ import pandas as pd
 import streamlit as st
 import torch
 
-# Ensure local imports
-sys.path.append(str(Path(__file__).parent))
-import importlib
-import medical_engine
-importlib.reload(medical_engine)
-from medical_engine import (
-    CLASS_NAMES,
-    COLOR_PALETTE,
-    predict_bone_mask_industry,
-    predict_ultra_precision_pelvis,
-    generate_curtain_view,
-    preprocess_radiograph,
-    refine_mask_with_edges,
-    extract_proximal_femur_rois,
-    evaluate_ai_qa_supervisor,
-    compute_segmentation_metrics,
-    regularize_anatomical_mask,
-)
+sys.path.append(str(Path(__file__).resolve().parent))
 
-try:
-    from generate_bone_report import generate_pdf_report
-except ImportError:
-    generate_pdf_report = None
+from generate_bone_report import generate_pdf_report
+from medical_engine import CLASS_NAMES, COLOR_PALETTE, generate_curtain_view
+from pipeline_runner import (
+    build_case_csv_rows,
+    load_reviewer_decisions,
+    process_batch_folder,
+    run_full_case_analysis,
+    save_reviewer_decision,
+)
+from segmentation import benchmark_segmentation_models
 
 try:
     from monai.networks.nets import UNet
 except ImportError:
     UNet = None
 
-# Paths
-BASE_DIR = Path("D:/bone")
+# Workspace-relative paths (works on D:\bone, E:\bone, etc.)
+BASE_DIR = Path(__file__).resolve().parent
 MASTER_DIR = BASE_DIR / "proximal_femur_analysis_master"
 CKPT_DIR = MASTER_DIR / "outputs" / "checkpoints"
-BINARY_CKPT = CKPT_DIR / "best_bone_v2.pt" if (CKPT_DIR / "best_bone_v2.pt").exists() else CKPT_DIR / "best_bone_model.pt"
-PELVIS_CKPT = CKPT_DIR / "best_pelvis_v2.pt" if (CKPT_DIR / "best_pelvis_v2.pt").exists() else CKPT_DIR / "best_pelvis_model.pt"
+BINARY_CKPT = (
+    CKPT_DIR / "best_bone_v2.pt"
+    if (CKPT_DIR / "best_bone_v2.pt").exists()
+    else CKPT_DIR / "best_bone_model.pt"
+)
+PELVIS_CKPT = (
+    CKPT_DIR / "best_pelvis_v2.pt"
+    if (CKPT_DIR / "best_pelvis_v2.pt").exists()
+    else CKPT_DIR / "best_pelvis_model.pt"
+)
 DATA_PELVIS = MASTER_DIR / "data" / "raw" / "pelvis_xray.v5i.coco"
 if not DATA_PELVIS.exists():
     DATA_PELVIS = MASTER_DIR / "data" / "raw" / "pelvis_xray.v1i.coco"
 DATA_RAW = MASTER_DIR / "data" / "raw"
+EVAL_DIR = BASE_DIR / "outputs" / "evaluation"
+REVIEW_LOG_PATH = BASE_DIR / "outputs" / "review_log.csv"
+ROI_EXPORT_DIR = BASE_DIR / "outputs" / "rois"
 
-# Page Configuration
+
 st.set_page_config(
     page_title="Radiology AI Diagnostic Workstation",
     page_icon="🩻",
     layout="wide",
-    initial_sidebar_state="expanded"
+    initial_sidebar_state="expanded",
 )
 
-# Custom Enterprise PACS & Clinical Light Theme Styling
 st.markdown("""
 <style>
-    /* Professional Medical CAD Styling */
     .pacs-header {
         font-family: 'Segoe UI', -apple-system, BlinkMacSystemFont, sans-serif;
         font-size: 1.85rem;
@@ -84,111 +80,17 @@ st.markdown("""
     }
     .pacs-subtitle {
         font-size: 0.95rem;
-        opacity: 0.8;
-        margin-bottom: 1.2rem;
+        opacity: 0.85;
+        margin-bottom: 0.8rem;
     }
-    /* Metric Scorecard Enhancement - Automatically high-contrast in both Light and Dark */
     [data-testid="stMetric"] {
         background-color: var(--secondary-background-color);
         border: 1px solid rgba(128, 128, 128, 0.25);
         border-radius: 8px;
         padding: 12px 16px;
-        box-shadow: 0 1px 3px rgba(0, 0, 0, 0.05);
     }
-    /* Clinical Action Buttons */
-    .stButton>button {
-        background: linear-gradient(135deg, #0284C7 0%, #0369A1 100%) !important;
-        color: #FFFFFF !important;
-        border: none !important;
-        border-radius: 6px !important;
-        font-weight: 600 !important;
-        padding: 0.5rem 1.2rem !important;
-        box-shadow: 0 2px 4px rgba(2, 132, 199, 0.25) !important;
-        transition: all 0.2s ease-in-out !important;
-    }
-    .stButton>button:hover {
-        background: linear-gradient(135deg, #0369A1 0%, #075985 100%) !important;
-        box-shadow: 0 4px 10px rgba(2, 132, 199, 0.35) !important;
-    }
-    /* Expander Cards */
-    div[data-testid="stExpander"] {
-        border: 1px solid rgba(128, 128, 128, 0.25) !important;
-        border-radius: 8px !important;
-    }
-    /* Sidebar solid responsive width */
     section[data-testid="stSidebar"] {
         min-width: 330px !important;
-    }
-    
-    /* High-Contrast Interactive Option Cards (Radio Selection) */
-    div[data-testid="stRadio"] label[data-testid="stWidgetLabel"] {
-        font-weight: 700 !important;
-        font-size: 0.95rem !important;
-        color: inherit !important;
-        margin-bottom: 6px !important;
-    }
-    div[data-testid="stRadio"] div[role="radiogroup"] {
-        display: flex !important;
-        flex-direction: column !important;
-        gap: 8px !important;
-    }
-    /* Horizontal radio groups (like radiograph input selector) */
-    div[data-testid="stRadio"] div[role="radiogroup"][aria-orientation="horizontal"] {
-        flex-direction: row !important;
-        flex-wrap: wrap !important;
-    }
-
-    /* Option Card Body - High contrast in both Light & Dark themes */
-    div[data-testid="stRadio"] div[role="radiogroup"] label {
-        background-color: var(--secondary-background-color, #F8FAFC) !important;
-        border: 2px solid #CBD5E1 !important;
-        border-radius: 8px !important;
-        padding: 9px 14px !important;
-        margin-bottom: 4px !important;
-        cursor: pointer !important;
-        transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1) !important;
-        box-shadow: 0 1px 3px rgba(0, 0, 0, 0.05) !important;
-        display: flex !important;
-        align-items: center !important;
-    }
-    div[data-testid="stRadio"] div[role="radiogroup"] label:hover {
-        border-color: #0284C7 !important;
-        background-color: rgba(2, 132, 199, 0.08) !important;
-        transform: translateY(-1px) !important;
-        box-shadow: 0 4px 10px rgba(2, 132, 199, 0.18) !important;
-    }
-    div[data-testid="stRadio"] div[role="radiogroup"] label:has(input:checked) {
-        border-color: #0284C7 !important;
-        border-width: 2px !important;
-        background-color: rgba(2, 132, 199, 0.14) !important;
-        box-shadow: 0 0 0 1px #0284C7, 0 3px 8px rgba(2, 132, 199, 0.22) !important;
-    }
-    div[data-testid="stRadio"] div[role="radiogroup"] label:has(input:checked) p,
-    div[data-testid="stRadio"] div[role="radiogroup"] label:has(input:checked) span {
-        font-weight: 700 !important;
-        color: #0284C7 !important;
-    }
-    div[data-testid="stRadio"] div[role="radiogroup"] label p,
-    div[data-testid="stRadio"] div[role="radiogroup"] label span {
-        font-size: 0.92rem !important;
-        color: inherit !important;
-    }
-
-    /* Distinct, Highly Visible Radio Circles */
-    div[data-testid="stRadio"] div[role="radiogroup"] label span[data-baseweb="radio"] div,
-    div[data-testid="stRadio"] div[role="radiogroup"] label div[data-testid="stWidgetSelectionContainer"] {
-        border: 2.5px solid #64748B !important;
-        border-radius: 50% !important;
-        width: 18px !important;
-        height: 18px !important;
-        background-color: transparent !important;
-    }
-
-    div[data-testid="stRadio"] div[role="radiogroup"] label:has(input:checked) span[data-baseweb="radio"] div,
-    div[data-testid="stRadio"] div[role="radiogroup"] label:has(input:checked) div[data-testid="stWidgetSelectionContainer"] {
-        border-color: #0284C7 !important;
-        background-color: #0284C7 !important;
-        box-shadow: 0 0 0 3px rgba(2, 132, 199, 0.25) !important;
     }
 </style>
 """, unsafe_allow_html=True)
@@ -196,79 +98,146 @@ st.markdown("""
 
 @st.cache_resource
 def load_models():
-    """Pre-loads high-precision models into GPU memory."""
+    """Pre-load MONAI 2D U-Net checkpoints into GPU/CPU memory."""
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    
-    # 1. Binary Segmenter (High precision bone mask)
     bin_model = None
-    if BINARY_CKPT.exists():
+    if BINARY_CKPT.exists() and UNet is not None:
         try:
             ckpt = torch.load(BINARY_CKPT, map_location=device, weights_only=True)
             ch = ckpt.get("channels", (32, 64, 128, 256, 512) if "v2" in BINARY_CKPT.name else (16, 32, 64, 128, 256))
             dropout = 0.15 if "v2" in BINARY_CKPT.name else 0.1
             m = UNet(
                 spatial_dims=2, in_channels=1, out_channels=2,
-                channels=ch,
-                strides=((2, 2), (2, 2), (2, 2), (2, 2)),
-                num_res_units=2, dropout=dropout
+                channels=ch, strides=((2, 2), (2, 2), (2, 2), (2, 2)),
+                num_res_units=2, dropout=dropout,
             ).to(device)
             m.load_state_dict(ckpt["model_state_dict"])
             m.eval()
             bin_model = m
         except Exception:
-            pass
+            bin_model = None
 
-    # 2. Multi-class Pelvis Recognizer
     pelvis_model = None
-    if PELVIS_CKPT.exists():
+    if PELVIS_CKPT.exists() and UNet is not None:
         try:
             ckpt = torch.load(PELVIS_CKPT, map_location=device, weights_only=True)
             ch = ckpt.get("channels", (32, 64, 128, 256, 512) if "v2" in PELVIS_CKPT.name else (16, 32, 64, 128, 256))
             dropout = 0.15 if "v2" in PELVIS_CKPT.name else 0.1
             m = UNet(
                 spatial_dims=2, in_channels=1, out_channels=19,
-                channels=ch,
-                strides=((2, 2), (2, 2), (2, 2), (2, 2)),
-                num_res_units=2, dropout=dropout
+                channels=ch, strides=((2, 2), (2, 2), (2, 2), (2, 2)),
+                num_res_units=2, dropout=dropout,
             ).to(device)
             m.load_state_dict(ckpt["model_state_dict"])
             m.eval()
             pelvis_model = m
         except Exception:
-            pass
+            pelvis_model = None
 
     return bin_model, pelvis_model, device
 
 
-bin_model, pelvis_model, device = load_models()
+def _render_overlays(
+    img_gray: np.ndarray,
+    multi_mask: np.ndarray,
+    bone_mask: np.ndarray,
+    alpha: float,
+) -> Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """Build original BGR, 18-class overlay, solid green overlay, and 3-panel triptych."""
+    h, w = img_gray.shape[:2]
+    orig_bgr = cv2.cvtColor(img_gray, cv2.COLOR_GRAY2BGR)
+    contours_img = np.zeros((h, w), dtype=np.uint8)
+    for c in range(1, 19):
+        if c != 13:
+            c_cnts, _ = cv2.findContours((multi_mask == c).astype(np.uint8), cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+            cv2.drawContours(contours_img, c_cnts, -1, 255, 1)
 
-# ---------------- SIDEBAR CONTROLS ----------------
+    green_overlay = orig_bgr.copy()
+    green = np.zeros_like(orig_bgr)
+    green[:, :] = [0, 255, 0]
+    if np.any(bone_mask > 0):
+        green_overlay[bone_mask > 0] = cv2.addWeighted(
+            orig_bgr[bone_mask > 0], 1.0 - alpha, green[bone_mask > 0], alpha, 0
+        )
+    green_overlay[contours_img > 0] = [255, 255, 255]
+
+    multi_overlay = orig_bgr.copy()
+    color_layer = np.zeros_like(orig_bgr)
+    for c in range(1, 19):
+        if c != 13:
+            idx = multi_mask == c
+            if np.any(idx):
+                color_layer[idx] = COLOR_PALETTE.get(c, (0, 255, 0))
+    has_multi = (multi_mask > 0) & (multi_mask != 13)
+    if np.any(has_multi):
+        multi_overlay[has_multi] = cv2.addWeighted(
+            orig_bgr[has_multi], 1.0 - alpha, color_layer[has_multi], alpha, 0
+        )
+    multi_overlay[contours_img > 0] = [255, 255, 255]
+
+    mask_bgr = np.zeros((h, w, 3), dtype=np.uint8)
+    mask_bgr[bone_mask > 0] = [255, 255, 255]
+    mask_bgr[contours_img > 0] = [0, 0, 0]
+    triptych_bgr = np.hstack([orig_bgr, mask_bgr, green_overlay])
+    return orig_bgr, multi_overlay, green_overlay, triptych_bgr
+
+
+def _draw_localisation_boxes(orig_bgr: np.ndarray, loc: Dict[str, Any]) -> np.ndarray:
+    """Annotate Patient Right and Left bounding boxes and centroids on BGR radiograph."""
+    vis = orig_bgr.copy()
+    colors_map = {"Right": (0, 191, 255), "Left": (255, 144, 30)}
+    for side in ("Right", "Left"):
+        s_det = loc.get(side, {})
+        if not s_det.get("present"):
+            continue
+        x0, y0, x1, y1 = s_det["bbox"]
+        cx, cy = [int(round(v)) for v in s_det["centroid"]]
+        col = colors_map[side]
+        cv2.rectangle(vis, (x0, y0), (x1, y1), col, 2)
+        cv2.circle(vis, (cx, cy), 5, (0, 255, 255), -1)
+        lbl = f"{side} ({s_det['confidence']:.2f})"
+        cv2.putText(vis, lbl, (x0, max(18, y0 - 6)), cv2.FONT_HERSHEY_SIMPLEX, 0.55, col, 2, cv2.LINE_AA)
+    return vis
+
+
+def _draw_artefact_overlay(enhanced_u8: np.ndarray, artefact_report: Dict[str, Any]) -> np.ndarray:
+    """Highlight detected border marker masks (amber) and suspected implant mask (red)."""
+    vis = cv2.cvtColor(enhanced_u8, cv2.COLOR_GRAY2BGR)
+    m_mask = artefact_report.get("marker_mask_resized")
+    if m_mask is not None and m_mask.shape == enhanced_u8.shape and np.any(m_mask > 0):
+        vis[m_mask > 0] = (0, 215, 255)
+    i_mask = artefact_report.get("implant_mask_resized")
+    if i_mask is not None and i_mask.shape == enhanced_u8.shape and np.any(i_mask > 0):
+        vis[i_mask > 0] = (0, 0, 255)
+    return vis
+
+
+bin_model, pelvis_model, device = load_models()
+if "reviewer_decisions" not in st.session_state:
+    st.session_state["reviewer_decisions"] = load_reviewer_decisions(REVIEW_LOG_PATH)
+
+# Placeholder in sidebar for stage timings (populated after single-case inference)
 with st.sidebar:
     st.markdown("### 🩻 Diagnostic Suite")
-    st.caption("Automated Pelvic & Femur CAD System")
+    st.caption("Research Visualization Prototype — Not for Clinical Diagnosis")
     st.divider()
 
-    st.markdown("#### 🔬 Visualization Mode")
-    vis_mode = st.radio(
-        "Display Format:",
-        [
-            "18-Class Anatomical Bone Map (Individual Colored Bones)",
-            "PACS Diagnostic Triptych (3-Panel)",
-            "Interactive Curtain Slider (Reveal)"
-        ],
-        index=0
+    app_mode = st.radio(
+        "Workflow Mode:",
+        ["Single Radiograph Analysis", "Batch Folder Processing"],
+        index=0,
     )
 
-    st.markdown("#### ⚙️ Edge Precision & Tuning")
-    confidence_th = st.slider("Cortical Sensitivity", min_value=0.20, max_value=0.80, value=0.45, step=0.05,
-                              help="Controls border sensitivity for cortical bone margin alignment.")
-    overlay_opacity = st.slider("Overlay Transparency", min_value=0.20, max_value=0.80, value=0.45, step=0.05)
-    enable_ultra = st.checkbox("Dual-Engine Ultra Precision", value=True,
-                               help="Fuses 0.9784 Dice cortical bone envelope with multi-scale bilateral symmetry TTA.")
-    enable_tta = st.checkbox("Test-Time Augmentation (TTA)", value=True,
-                             help="Multi-angle averaging for noise elimination and smoother anatomical contours.")
+    st.markdown("#### 1. Preprocessing (Objective 1)")
+    clahe_clip = st.slider("CLAHE Clip Limit", min_value=1.0, max_value=4.0, value=2.0, step=0.25)
+    use_bilateral = st.checkbox("Edge-Preserving Bilateral Denoise", value=True)
 
-    st.markdown("#### 📏 Physical Scale & Calibration")
+    st.markdown("#### 2. Segmentation & Overlay")
+    confidence_th = st.slider("Cortical Sensitivity", min_value=0.20, max_value=0.80, value=0.45, step=0.05)
+    enable_ultra = st.checkbox("Dual-Engine Ultra Precision", value=True)
+    enable_tta = st.checkbox("Test-Time Augmentation (TTA)", value=True)
+
+    st.markdown("#### 3. Calibration & Symmetry")
     calib_preset = st.selectbox(
         "Detector Calibration Preset:",
         [
@@ -276,13 +245,12 @@ with st.sidebar:
             "High-Resolution Detector (0.140 mm/px)",
             "Computed Radiography (CR 0.200 mm/px)",
             "Anatomical Auto-Scale (Femoral Head Ø 46mm)",
-            "Custom Pixel Spacing"
+            "Custom Pixel Spacing",
         ],
         index=0,
-        help="Converts pixel distances into millimeter (mm) and centimeter (cm) measurements for orthopedic planning."
     )
     if calib_preset == "Custom Pixel Spacing":
-        pixel_spacing = st.slider("Pixel Pitch (mm/px)", min_value=0.08, max_value=0.35, value=0.175, step=0.005)
+        pixel_spacing: Any = st.slider("Pixel Pitch (mm/px)", min_value=0.08, max_value=0.35, value=0.175, step=0.005)
     elif "0.140" in calib_preset:
         pixel_spacing = 0.140
     elif "0.200" in calib_preset:
@@ -292,486 +260,442 @@ with st.sidebar:
     else:
         pixel_spacing = 0.175
 
-    unit_display = st.radio(
-        "Measurement Unit Format:",
-        ["Millimeters (mm)", "Centimeters (cm)", "Dual Format (mm & cm)"],
-        index=2,
-        help="Choose whether to report morphometry in millimeters, centimeters, or both."
+    sym_col1, sym_col2 = st.columns(2)
+    sym_tol_lo = sym_col1.number_input("Symmetry Min", min_value=0.50, max_value=1.00, value=0.85, step=0.05)
+    sym_tol_hi = sym_col2.number_input("Symmetry Max", min_value=1.00, max_value=1.50, value=1.15, step=0.05)
+
+    st.markdown("#### 4. Optional Research Features")
+    show_advanced_nsa = st.checkbox(
+        "Advanced Morphometry (Research-Only: NSA/CCD & DEXA Box)",
+        value=False,
+        help="Off by default. Displays experimental Neck-Shaft Angle (NSA/CCD) & DEXA neck box.",
     )
 
     st.divider()
-    with st.expander("📊 Held-Out Test Benchmark (Dice & IoU)", expanded=False):
-        st.caption("Evaluate 2D U-Net segmentation performance on held-out test cohort.")
+    timing_sidebar_slot = st.empty()
+
+    st.divider()
+    with st.expander("📊 Held-Out Test Split Benchmark (Dice & IoU)", expanded=False):
+        eval_csv = EVAL_DIR / "results.csv"
+        if eval_csv.exists():
+            df_eval = pd.read_csv(eval_csv)
+            if not df_eval.empty:
+                st.caption(f"Cached Evaluation ({len(df_eval)} test radiographs):")
+                if "unet_dice" in df_eval and df_eval["unet_dice"].notna().any():
+                    st.metric("U-Net Mean Dice / IoU", f"{df_eval['unet_dice'].mean():.4f} / {df_eval['unet_iou'].mean():.4f}")
+                st.metric("Baseline Mean Dice / IoU", f"{df_eval['baseline_dice'].mean():.4f} / {df_eval['baseline_iou'].mean():.4f}")
+                st.dataframe(df_eval.head(8), use_container_width=True, hide_index=True)
         test_dir = DATA_PELVIS / "test"
-        if test_dir.exists() and bin_model is not None:
-            if st.button("Run Benchmark Evaluation", use_container_width=True):
-                with st.spinner("Benchmarking on held-out test cohort..."):
-                    test_files = sorted([p for p in test_dir.iterdir() if p.suffix.lower() in {".jpg", ".png"} and "_gt" not in p.name])
-                    bench_rows = []
-                    dices, ious = [], []
-                    with torch.no_grad():
-                        for tf in test_files:
-                            m_p = tf.with_name(f"{tf.stem}_gtmask.png")
-                            if not m_p.exists():
-                                continue
-                            t_gt = cv2.imread(str(m_p), cv2.IMREAD_GRAYSCALE)
-                            t_raw = cv2.imread(str(tf), cv2.IMREAD_GRAYSCALE)
-                            if t_raw is None or t_gt is None:
-                                continue
-                            t_res = cv2.resize(t_raw, (512, 512), interpolation=cv2.INTER_LINEAR)
-                            t_in = torch.from_numpy(t_res).float().unsqueeze(0).unsqueeze(0).to(device) / 255.0
-                            t_out = bin_model(t_in)
-                            t_pred = t_out.argmax(dim=1)[0].cpu().numpy()
-                            t_pred_full = cv2.resize(t_pred.astype(np.uint8), (t_raw.shape[1], t_raw.shape[0]), interpolation=cv2.INTER_NEAREST)
-                            d_val, i_val = compute_segmentation_metrics(t_pred_full, t_gt)
-                            dices.append(d_val)
-                            ious.append(i_val)
-                            bench_rows.append({
-                                "Case": tf.stem[:12],
-                                "Dice (DSC)": f"{d_val:.4f}",
-                                "IoU": f"{i_val:.4f}"
-                            })
-                    if dices:
-                        m_dice = float(np.mean(dices))
-                        m_iou = float(np.mean(ious))
-                        st.success(f"**Mean Dice (DSC):** {m_dice:.4f}  \n**Mean IoU (Jaccard):** {m_iou:.4f}")
-                        st.dataframe(pd.DataFrame(bench_rows), use_container_width=True, hide_index=True)
-
-    st.caption("Radiology AI • Clinical Research Standard")
+        if test_dir.exists() and st.button("Run U-Net vs Baseline Benchmark", use_container_width=True):
+            with st.spinner("Benchmarking U-Net vs Otsu baseline on held-out test split..."):
+                bench = benchmark_segmentation_models(
+                    test_dir=test_dir,
+                    bin_model=bin_model,
+                    pelvis_model=pelvis_model,
+                    device=device,
+                    output_dir=EVAL_DIR,
+                )
+            st.success(
+                f"U-Net Dice: **{bench['unet_mean_dice']:.4f}** (IoU {bench['unet_mean_iou']:.4f}, {bench['unet_mean_time_ms']:.0f} ms) | "
+                f"Baseline Dice: **{bench['baseline_mean_dice']:.4f}** (IoU {bench['baseline_mean_iou']:.4f}, {bench['baseline_mean_time_ms']:.0f} ms)"
+            )
+            st.image(bench["chart_path"], use_container_width=True)
 
 
-# ---------------- MAIN HEADER ----------------
+# ---------------- HEADER & RESEARCH DISCLAIMER ----------------
 st.markdown('<div class="pacs-header">🩻 Radiology AI Diagnostic Workstation</div>', unsafe_allow_html=True)
-st.markdown('<div class="pacs-subtitle">Enterprise Computer-Aided Radiographic Analysis & Anatomical Bone Segmentation</div>', unsafe_allow_html=True)
+st.markdown(
+    '<div class="pacs-subtitle">Automated Side-Specific Proximal-Femur Localisation, Segmentation, and ROI Extraction</div>',
+    unsafe_allow_html=True,
+)
+st.info(
+    "**RESEARCH VISUALIZATION TOOL ONLY:** This prototype is intended strictly for research and educational "
+    "radiographic analysis. It does **NOT** perform osteoporosis diagnosis, BMD estimation, or clinical triage. "
+    "Physical units (`mm`, `cm²`) require verified pixel spacing."
+)
 
-# ---------------- IMAGE INPUT SECTION ----------------
+# ---------------- BATCH FOLDER PROCESSING MODE ----------------
+if app_mode == "Batch Folder Processing":
+    st.subheader("📁 Batch Folder Processing")
+    default_folder = str(DATA_PELVIS / "test") if (DATA_PELVIS / "test").exists() else str(BASE_DIR)
+    folder_input = st.text_input("Folder path containing AP radiographs (PNG/JPG/BMP/DCM):", value=default_folder)
+    max_batch = st.number_input("Max images to process (0 = all)", min_value=0, value=5, step=1)
+    save_batch_rois = st.checkbox("Save lossless Head/Neck/Trochanter ROI PNGs", value=True)
+
+    if st.button("▶️ Run Batch Analysis", use_container_width=True):
+        folder_p = Path(folder_input)
+        if not folder_p.exists() or not folder_p.is_dir():
+            st.error(f"Directory not found: {folder_input}")
+        else:
+            with st.spinner("Processing batch folder..."):
+                df_batch = process_batch_folder(
+                    folder_path=folder_p,
+                    bin_model=bin_model,
+                    pelvis_model=pelvis_model,
+                    device=device,
+                    pixel_spacing_mm=pixel_spacing,
+                    confidence_th=confidence_th,
+                    enable_ultra=enable_ultra,
+                    use_tta=enable_tta,
+                    symmetry_tolerance=(sym_tol_lo, sym_tol_hi),
+                    reviewer_map=st.session_state["reviewer_decisions"],
+                    save_roi_dir=(ROI_EXPORT_DIR / "batch") if save_batch_rois else None,
+                    max_files=None if max_batch == 0 else int(max_batch),
+                )
+            st.success(f"Processed {df_batch['case_id'].nunique() if not df_batch.empty else 0} images ({len(df_batch)} side rows).")
+            st.dataframe(df_batch, use_container_width=True, hide_index=True)
+            st.download_button(
+                label="📥 Download Combined Batch CSV",
+                data=df_batch.to_csv(index=False).encode("utf-8"),
+                file_name="batch_proximal_femur_measurements.csv",
+                mime="text/csv",
+                use_container_width=True,
+            )
+    st.stop()
+
+
+# ---------------- SINGLE RADIOGRAPH INPUT ----------------
 source_mode = st.radio(
     "Select Radiograph Input:",
     ["📂 Upload Custom Patient X-Ray", "📋 Select Clinical Benchmark Case"],
     horizontal=True,
-    help="Choose whether to upload any new pelvic/femur X-ray or pick a verified clinical benchmark."
 )
 
-img_gray = None
+img_input: Any = None
 case_id = "Custom_Case"
+temp_upload_path: Optional[Path] = None
 
 if source_mode == "📂 Upload Custom Patient X-Ray":
     uploaded = st.file_uploader(
-        "Drop AP Pelvic or Hip Radiograph here (PNG, JPG, BMP)",
-        type=["png", "jpg", "jpeg", "bmp"],
-        help="Upload any diagnostic radiograph for immediate analysis."
+        "Drop AP Pelvic or Hip Radiograph here (PNG, JPG, BMP, TIF, DICOM .dcm)",
+        type=["png", "jpg", "jpeg", "bmp", "tif", "tiff", "dcm"],
     )
     if uploaded is not None:
-        file_bytes = np.asarray(bytearray(uploaded.read()), dtype=np.uint8)
-        img_gray = cv2.imdecode(file_bytes, cv2.IMREAD_GRAYSCALE)
+        suffix = Path(uploaded.name).suffix.lower()
         case_id = Path(uploaded.name).stem
+        if suffix == ".dcm":
+            tmp_dir = Path(tempfile.gettempdir())
+            temp_upload_path = tmp_dir / f"bone_upload_{case_id}{suffix}"
+            temp_upload_path.write_bytes(uploaded.getbuffer())
+            img_input = temp_upload_path
+        else:
+            file_bytes = np.asarray(bytearray(uploaded.read()), dtype=np.uint8)
+            img_input = cv2.imdecode(file_bytes, cv2.IMREAD_UNCHANGED)
 else:
-    benchmarks_dir = DATA_PELVIS / "valid"
+    benchmarks_dir = DATA_PELVIS / "test"
     if not benchmarks_dir.exists():
-        benchmarks_dir = DATA_RAW / "valid"
+        benchmarks_dir = DATA_PELVIS / "valid"
     if benchmarks_dir.exists():
-        cand_files = sorted([f for f in benchmarks_dir.glob("*.jpg") if "_gt" not in f.name and "_mask" not in f.name])
+        cand_files = sorted(
+            f for f in benchmarks_dir.iterdir()
+            if f.suffix.lower() in {".jpg", ".png", ".bmp"} and "_gt" not in f.name and "_mask" not in f.name
+        )
         if cand_files:
-            file_names = [f.name for f in cand_files]
-            sel_case = st.selectbox("Choose a verified radiograph:", file_names, index=0)
+            sel_case = st.selectbox("Choose a verified radiograph:", [f.name for f in cand_files], index=0)
             sel_path = benchmarks_dir / sel_case
-            img_gray = cv2.imread(str(sel_path), cv2.IMREAD_GRAYSCALE)
+            img_input = sel_path
             case_id = sel_path.stem
 
-# ---------------- ANALYSIS WORKFLOW ----------------
-if img_gray is not None:
-    h, w = img_gray.shape[:2]
+if img_input is None:
+    st.info("👆 Upload an AP hip/pelvis radiograph or select a benchmark case to start.")
+    st.stop()
 
-    with st.spinner("Executing anatomical bone segmentation and landmark recognition..."):
-        if enable_ultra and pelvis_model is not None:
-            multi_mask, bone_mask = predict_ultra_precision_pelvis(
-                bin_model=bin_model,
-                pelvis_model=pelvis_model,
-                img_gray=img_gray,
-                device=device,
-                confidence_th=confidence_th,
-                multi_scale=True,
-                use_bilateral_tta=enable_tta
-            )
-        else:
-            # Standard single-model fallback
-            multi_mask = np.zeros((h, w), dtype=np.uint8)
-            if pelvis_model is not None:
-                resized_in = cv2.resize(preprocess_radiograph(img_gray), (512, 512), interpolation=cv2.INTER_LINEAR)
-                t_in = torch.from_numpy(resized_in).float().unsqueeze(0).unsqueeze(0).to(device) / 255.0
-                with torch.no_grad():
-                    with torch.amp.autocast("cuda", enabled=(device.type == "cuda")):
-                        out_p = pelvis_model(t_in)
-                    pred_p = out_p.argmax(dim=1)[0].cpu().numpy()
-                multi_mask = cv2.resize(pred_p.astype(np.uint8), (w, h), interpolation=cv2.INTER_NEAREST)
-
-            # Apply Anatomical Prior Regularization (Sacrum gas-pocket closure & cavity smoothing)
-            multi_mask = regularize_anatomical_mask(multi_mask)
-
-            # Derive true anatomical bone mask EXCLUDING the Pelvic Brim aperture (class 13)
-            bone_mask = np.zeros((h, w), dtype=np.uint8)
-            for c in range(1, 19):
-                if c != 13:
-                    bone_mask[multi_mask == c] = 255
-
-            bone_mask = refine_mask_with_edges(bone_mask.astype(np.float32) / 255.0, img_gray, threshold=confidence_th)
-
-    # Metrics
-    bone_pixels = np.count_nonzero(bone_mask)
-    bone_pct = (bone_pixels / (h * w)) * 100.0
-
-    # Draw crisp contour borders between individual bones
-    orig_bgr = cv2.cvtColor(img_gray, cv2.COLOR_GRAY2BGR)
-    contours_img = np.zeros((h, w), dtype=np.uint8)
-    for c in range(1, 19):
-        if c != 13:
-            c_cnts, _ = cv2.findContours((multi_mask == c).astype(np.uint8), cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
-            cv2.drawContours(contours_img, c_cnts, -1, 255, 1)
-
-    # 1. Solid Green Overlay with distinct bone borders
-    green_overlay = orig_bgr.copy()
-    green = np.zeros_like(orig_bgr)
-    green[:, :] = [0, 255, 0]
-    green_overlay[bone_mask > 0] = cv2.addWeighted(
-        orig_bgr[bone_mask > 0], 1.0 - overlay_opacity,
-        green[bone_mask > 0], overlay_opacity, 0
+# ---------------- EXECUTE PIPELINE ----------------
+with st.spinner("Running Objective 1–3 pipeline (Preprocessing → Segmentation → Localisation → ROIs & QA)..."):
+    analysis = run_full_case_analysis(
+        img_source=img_input,
+        case_id=case_id,
+        bin_model=bin_model,
+        pelvis_model=pelvis_model,
+        device=device,
+        confidence_th=confidence_th,
+        enable_ultra=enable_ultra,
+        use_tta=enable_tta,
+        pixel_spacing_mm=pixel_spacing,
+        clahe_clip_limit=clahe_clip,
+        use_bilateral=use_bilateral,
+        symmetry_tolerance=(sym_tol_lo, sym_tol_hi),
+        save_roi_dir=ROI_EXPORT_DIR / case_id,
     )
-    # Highlight anatomical boundaries between bones
-    green_overlay[contours_img > 0] = [255, 255, 255]
 
-    # 2. 18-Class Multi-Color Overlay (Individual colored bones)
-    multi_overlay = orig_bgr.copy()
-    color_layer = np.zeros_like(orig_bgr)
-    for c in range(1, 19):
-        if c != 13: # exclude pelvic brim aperture
-            idx = multi_mask == c
-            if np.any(idx):
-                color_layer[idx] = COLOR_PALETTE.get(c, (0, 255, 0))
-
-    has_multi = (multi_mask > 0) & (multi_mask != 13)
-    multi_overlay[has_multi] = cv2.addWeighted(
-        orig_bgr[has_multi], 1.0 - overlay_opacity,
-        color_layer[has_multi], overlay_opacity, 0
+# Populate sidebar processing time per stage
+with timing_sidebar_slot.container():
+    st.markdown("#### ⏱️ Processing Time per Stage")
+    t_ms = analysis["stage_timings_ms"]
+    st.dataframe(
+        pd.DataFrame([
+            {"Stage": "1. Preprocessing", "Time (ms)": t_ms["preprocessing_ms"]},
+            {"Stage": "2. U-Net Segmentation", "Time (ms)": t_ms["segmentation_ms"]},
+            {"Stage": "3. Femur Localisation", "Time (ms)": t_ms["localisation_ms"]},
+            {"Stage": "4. ROIs & Measurements", "Time (ms)": t_ms["roi_measurements_ms"]},
+            {"Stage": "5. AI QA Supervisor", "Time (ms)": t_ms["qa_supervisor_ms"]},
+            {"Stage": "Total Pipeline", "Time (ms)": t_ms["total_ms"]},
+        ]),
+        use_container_width=True,
+        hide_index=True,
     )
-    multi_overlay[contours_img > 0] = [255, 255, 255]
 
-    # 3. Anatomical Mask with distinct bone separations and open cavity
-    mask_bgr = np.zeros((h, w, 3), dtype=np.uint8)
-    mask_bgr[bone_mask > 0] = [255, 255, 255]
-    mask_bgr[contours_img > 0] = [0, 0, 0] # anatomical gaps between bones
+img_gray = analysis["img_gray"]
+prep = analysis["preprocess"]
+artefact_rep = prep["artefact_report"]
+seg = analysis["segmentation"]
+multi_mask = seg["multi_mask"]
+bone_mask = seg["bone_mask"]
+side_masks = analysis["side_masks"]
+loc = analysis["localisation"]
+rois = analysis["rois"]
+qa_results = analysis["qa"]
+stats = analysis["stats"]
 
-    # Triptych
-    triptych_bgr = np.hstack([orig_bgr, mask_bgr, green_overlay])
+# ==============================================================================
+# DISPLAY ORDER 1 TO 10 (STRICTLY PER OBJECTIVE 4)
+# ==============================================================================
 
-    # Structure stats
-    stats = {}
-    for c in range(1, 19):
-        cname = CLASS_NAMES[c]
-        c_idx = multi_mask == c
-        area = int(np.count_nonzero(c_idx))
-        if area > 0:
-            x, y, bw, bh = cv2.boundingRect(c_idx.astype(np.uint8))
-            stats[cname] = {
-                "present": True,
-                "area": area,
-                "pct_of_bone": (area / bone_pixels) * 100 if bone_pixels > 0 else 0,
-                "bbox": f"[{x}, {y}, {bw}, {bh}]"
-            }
-        else:
-            stats[cname] = {"present": False, "area": 0, "pct_of_bone": 0, "bbox": "-"}
+# 1. Original AP hip radiograph
+st.divider()
+st.subheader("1. Original AP Hip Radiograph")
+orig_disp_bgr = cv2.cvtColor(img_gray, cv2.COLOR_GRAY2BGR)
+st.image(cv2.cvtColor(orig_disp_bgr, cv2.COLOR_BGR2RGB), caption=f"Case: {case_id} ({img_gray.shape[1]} × {img_gray.shape[0]} px)", use_container_width=True)
 
-    # Add-on 1: Extract Proximal Femur ROIs (with physical scale calibration)
-    femur_rois = extract_proximal_femur_rois(orig_bgr, multi_mask, pixel_spacing_mm=pixel_spacing)
+# 2. Preprocessed image (with optional artefact masks)
+st.divider()
+st.subheader("2. Preprocessed Image & Artefact Masking")
+show_artefact_masks = st.checkbox("Show detected artefact masks (border markers = amber, suspected implant = red)", value=False)
+if show_artefact_masks:
+    prep_vis = _draw_artefact_overlay(prep["enhanced"], artefact_rep)
+    st.image(cv2.cvtColor(prep_vis, cv2.COLOR_BGR2RGB), caption="Enhanced Image + Detected Artefact Masks", use_container_width=True)
+else:
+    st.image(prep["enhanced"], caption=f"Standardized & CLAHE-Enhanced (clipLimit={clahe_clip:.2f}, bilateral={use_bilateral})", clamp=True, use_container_width=True)
 
-    # Add-on 2: Automated AI QA Supervisor
-    qa_results = evaluate_ai_qa_supervisor(stats, (h, w), multi_mask, bone_pct)
+# 3. Left and right femur masks
+st.divider()
+st.subheader("3. Left and Right Proximal Femur Masks & Localisation")
+m_col1, m_col2, m_col3 = st.columns(3)
+with m_col1:
+    st.markdown("**Patient Right Mask (Image Left)**")
+    st.image(side_masks["Right"], caption=f"Method: {loc['Right']['method']} | Conf: {loc['Right']['confidence']:.2f}", clamp=True, use_container_width=True)
+with m_col2:
+    st.markdown("**Patient Left Mask (Image Right)**")
+    st.image(side_masks["Left"], caption=f"Method: {loc['Left']['method']} | Conf: {loc['Left']['confidence']:.2f}", clamp=True, use_container_width=True)
+with m_col3:
+    st.markdown("**Bilateral Localisation Boxes**")
+    loc_vis = _draw_localisation_boxes(orig_disp_bgr, loc)
+    st.image(cv2.cvtColor(loc_vis, cv2.COLOR_BGR2RGB), caption=f"Cross-check: {loc['independent_method']}", use_container_width=True)
 
-    st.divider()
+# 4. Segmentation overlay (alpha slider)
+st.divider()
+st.subheader("4. Segmentation Overlay")
+ov_c1, ov_c2 = st.columns([2, 1])
+with ov_c1:
+    alpha_val = st.slider("Overlay Alpha", min_value=0.0, max_value=1.0, value=0.45, step=0.05)
+with ov_c2:
+    vis_mode = st.selectbox(
+        "Overlay Display Mode:",
+        ["18-Class Anatomical Overlay", "Solid Bone Mask Overlay", "Interactive Split Curtain", "PACS 3-Panel Triptych"],
+        index=0,
+    )
 
-    # ---------------- CLINICAL SCORECARDS ----------------
-    m1, m2, m3, m4 = st.columns(4)
-    m1.metric("Radiograph Format", f"{w} × {h} px", "Diagnostic View")
-    m2.metric("Cortical Bone Coverage", f"{bone_pct:.2f} %", "Anatomical Baseline ~13-17%")
-    sym_l = stats.get("FemurL", {}).get("area", 0)
-    sym_r = stats.get("FemurR", {}).get("area", 0)
-    ratio_str = f"{(sym_l / sym_r):.2f}" if (sym_l > 0 and sym_r > 0) else "N/A"
-    m3.metric("Femoral Symmetry Ratio", ratio_str, "Balanced (0.90 - 1.10)")
-    identified_n = sum(1 for v in stats.values() if v["present"])
-    m4.metric("Landmarks Recognized", f"{identified_n} / 18 Structures", "100% Coverage")
+orig_bgr, multi_overlay, green_overlay, triptych_bgr = _render_overlays(img_gray, multi_mask, bone_mask, alpha=alpha_val)
+if vis_mode == "Interactive Split Curtain":
+    split_pos = st.slider("Curtain Position", 0.0, 1.0, 0.50, 0.02)
+    curtain = generate_curtain_view(img_gray, green_overlay, split_ratio=split_pos)
+    st.image(cv2.cvtColor(curtain, cv2.COLOR_BGR2RGB), use_container_width=True)
+elif vis_mode == "PACS 3-Panel Triptych":
+    st.image(cv2.cvtColor(triptych_bgr, cv2.COLOR_BGR2RGB), caption="[Original | Binary Bone Mask | Edge-Snapped Overlay]", use_container_width=True)
+elif vis_mode == "Solid Bone Mask Overlay":
+    st.image(cv2.cvtColor(green_overlay, cv2.COLOR_BGR2RGB), use_container_width=True)
+else:
+    st.image(cv2.cvtColor(multi_overlay, cv2.COLOR_BGR2RGB), use_container_width=True)
 
-    st.divider()
+# 5. Separate left and right proximal-femur crops with tab/toggle for Head / Neck / Trochanter ROIs
+st.divider()
+st.subheader("5. Side-Specific Proximal Femur Crops & Anatomical ROIs")
+roi_cols = st.columns(2)
+for col, side, label in zip(
+    roi_cols,
+    ("Right", "Left"),
+    ("Patient Right Femur (Image Left)", "Patient Left Femur (Image Right)"),
+):
+    with col:
+        st.markdown(f"#### 🦴 {label}")
+        s_roi = rois.get(side, {})
+        if not s_roi.get("present"):
+            st.info(f"{side} proximal femur not detected in field of view.")
+            continue
 
-    # ---------------- VISUAL DISPLAY ----------------
-    st.subheader("Diagnostic Radiograph Findings")
+        t_comb, t_head, t_neck, t_troch = st.tabs(["Combined Crop", "Femoral Head", "Femoral Neck", "Trochanteric Region"])
+        with t_comb:
+            st.image(cv2.cvtColor(s_roi["overlay_bgr"], cv2.COLOR_BGR2RGB), use_container_width=True)
+            st.caption(f"Original frame bbox (x0,y0,x1,y1): `{s_roi['bbox_xyxy']}`")
+            _, comb_png = cv2.imencode(".png", s_roi["crop_bgr"])
+            st.download_button(f"📥 Download {side} Combined (PNG)", comb_png.tobytes(), f"{case_id}_{side.lower()}_combined.png", "image/png", use_container_width=True)
+        with t_head:
+            h_roi = s_roi["head_roi"]
+            st.image(cv2.cvtColor(h_roi["overlay_bgr"], cv2.COLOR_BGR2RGB), use_container_width=True)
+            st.caption(f"Head bbox: `{h_roi['bbox_xyxy']}` | Fitted Circle Ø: `{h_roi['fitted_circle']['diameter_mm']:.1f} mm`")
+        with t_neck:
+            n_roi = s_roi["neck_roi"]
+            st.image(cv2.cvtColor(n_roi["overlay_bgr"], cv2.COLOR_BGR2RGB), use_container_width=True)
+            st.caption(f"Neck bbox: `{n_roi['bbox_xyxy']}` | Min Width: `{n_roi['min_neck_width_mm']:.1f} mm ({n_roi['min_neck_width_px']:.1f} px)`")
+        with t_troch:
+            tr_roi = s_roi["trochanter_roi"]
+            st.image(cv2.cvtColor(tr_roi["overlay_bgr"], cv2.COLOR_BGR2RGB), use_container_width=True)
+            st.caption(f"Trochanter bbox: `{tr_roi['bbox_xyxy']}` | Source: `{tr_roi['method']}`")
 
-    if vis_mode == "Interactive Curtain Slider (Reveal)":
-        split_pos = st.slider("Curtain Reveal Position", 0.0, 1.0, 0.50, 0.02,
-                              help="Drag the curtain slider left/right to reveal the sharp bone overlay directly over the X-ray.")
-        curtain = generate_curtain_view(img_gray, green_overlay, split_ratio=split_pos)
-        st.image(cv2.cvtColor(curtain, cv2.COLOR_BGR2RGB), use_container_width=True)
+        if show_advanced_nsa:
+            with st.expander(f"🔬 Advanced Morphometry (Research-Only): {side} NSA / CCD & DEXA Box", expanded=True):
+                st.image(cv2.cvtColor(s_roi["morphometry_overlay_bgr"], cv2.COLOR_BGR2RGB), use_container_width=True)
+                st.metric("Neck-Shaft Angle (NSA / Research-Only)", f"{s_roi.get('nsa_deg', 0):.1f}°", s_roi.get("nsa_status", ""))
+                st.caption(f"DEXA Neck ROI Box: {s_roi.get('dexa_box_w_mm', 0):.1f} × {s_roi.get('dexa_box_h_mm', 0):.1f} mm")
 
-    elif vis_mode == "PACS Diagnostic Triptych (3-Panel)":
-        st.caption("[Panel 1: Original Radiograph] | [Panel 2: Pure Solid Bone Mask] | [Panel 3: Edge-Snapped Vibrant Green Overlay]")
-        st.image(cv2.cvtColor(triptych_bgr, cv2.COLOR_BGR2RGB), use_container_width=True)
-
+# 6. Basic measurements table (px and mm, per side, plus symmetry)
+st.divider()
+st.subheader("6. Basic Measurements & Bilateral Symmetry")
+meas_rows = []
+for side in ("Right", "Left"):
+    s_roi = rois.get(side, {})
+    if s_roi.get("present"):
+        meas_rows.append({
+            "Side": f"Patient {side}",
+            "Scale (mm/px)": f"{s_roi['pixel_spacing_mm']:.4f}",
+            "Head Diameter": f"{s_roi['head_diameter_mm']:.1f} mm ({s_roi['head_diameter_px']:.1f} px)",
+            "Min Neck Width": f"{s_roi['neck_width_mm']:.1f} mm ({s_roi['neck_width_px']:.1f} px)",
+            "Femoral Area": f"{s_roi['femoral_area_cm2']:.2f} cm² ({s_roi['femoral_area_px']:,} px)",
+            "Femoral Perimeter": f"{s_roi['femoral_perimeter_mm']:.1f} mm ({s_roi['femoral_perimeter_px']:.1f} px)",
+        })
     else:
-        st.caption("18-Class Anatomical Landmark Segmentation Map")
-        v1, v2 = st.columns(2)
-        with v1:
-            st.markdown("**Original Radiograph**")
-            st.image(orig_bgr, use_container_width=True)
-        with v2:
-            st.markdown("**18-Class Color-Coded Map**")
-            st.image(cv2.cvtColor(multi_overlay, cv2.COLOR_BGR2RGB), use_container_width=True)
+        meas_rows.append({
+            "Side": f"Patient {side}",
+            "Scale (mm/px)": "-",
+            "Head Diameter": "Not detected",
+            "Min Neck Width": "-",
+            "Femoral Area": "-",
+            "Femoral Perimeter": "-",
+        })
+st.dataframe(pd.DataFrame(meas_rows), use_container_width=True, hide_index=True)
 
-    # ---------------- ADD-ON 1: STANDARDIZED PROXIMAL FEMUR ROIS ----------------
-    st.divider()
-    st.subheader("🔍 Standardized Proximal Femur Analysis Suite")
-    st.caption("Side-by-side localization, anatomical part identification (shaft, head, trochanters), and clinical orthopedic morphometry (CCD / NSA angle).")
+sym = rois["symmetry"]
+sym_df = pd.DataFrame([
+    {"Metric": "Femoral Area", "Left": sym["area"]["left"], "Right": sym["area"]["right"], "L/R Ratio": sym["area"]["ratio"], "Status": sym["area"]["status"]},
+    {"Metric": "Head Diameter (px)", "Left": sym["head_diameter"]["left"], "Right": sym["head_diameter"]["right"], "L/R Ratio": sym["head_diameter"]["ratio"], "Status": sym["head_diameter"]["status"]},
+    {"Metric": "Min Neck Width (px)", "Left": sym["neck_width"]["left"], "Right": sym["neck_width"]["right"], "L/R Ratio": sym["neck_width"]["ratio"], "Status": sym["neck_width"]["status"]},
+    {"Metric": "Femoral Perimeter (px)", "Left": sym["perimeter"]["left"], "Right": sym["perimeter"]["right"], "L/R Ratio": sym["perimeter"]["ratio"], "Status": sym["perimeter"]["status"]},
+])
+st.caption(f"Bilateral Symmetry Tolerance: `{sym['tolerance'][0]:.2f} – {sym['tolerance'][1]:.2f}`")
+st.dataframe(sym_df, use_container_width=True, hide_index=True)
 
-    # 1. COLOR-CODED ANATOMICAL SUB-STRUCTURES
-    st.markdown("#### 🔬 1. Color-Coded Anatomical Sub-Structures")
-    st.markdown("""
-    <div style="display: flex; gap: 10px; margin-bottom: 12px; flex-wrap: wrap;">
-        <span style="background-color: #E0F2FE; color: #0369A1; border: 1px solid #7DD3FC; padding: 4px 10px; border-radius: 6px; font-size: 0.82rem; font-weight: 600;">🟦 Femoral Shaft & Head</span>
-        <span style="background-color: #DCFCE7; color: #15803D; border: 1px solid #86EFAC; padding: 4px 10px; border-radius: 6px; font-size: 0.82rem; font-weight: 600;">🟩 Greater Trochanter</span>
-        <span style="background-color: #FCE7F3; color: #BE185D; border: 1px solid #F472B6; padding: 4px 10px; border-radius: 6px; font-size: 0.82rem; font-weight: 600;">🟪 Lesser Trochanter</span>
-        <span style="background-color: #FFEDD5; color: #C2410C; border: 1px solid #FDBA74; padding: 4px 10px; border-radius: 6px; font-size: 0.82rem; font-weight: 600;">🟧 Acetabular Margin</span>
-    </div>
-    """, unsafe_allow_html=True)
+# 7. Segmentation confidence per side (metric card + progress bar)
+st.divider()
+st.subheader("7. Segmentation Confidence per Side")
+c_col1, c_col2 = st.columns(2)
+for col, side in zip((c_col1, c_col2), ("Right", "Left")):
+    c_info = seg["confidence"][side]
+    with col:
+        st.metric(
+            label=f"Patient {side} Segmentation Confidence",
+            value=f"{c_info['confidence'] * 100:.1f}%",
+            delta=f"Mean prob: {c_info['mean_prob']:.3f} | <0.6 frac: {c_info['low_conf_fraction']*100:.1f}%",
+        )
+        st.progress(float(np.clip(c_info["confidence"], 0.0, 1.0)))
 
-    roi_c1, roi_c2 = st.columns(2)
-    with roi_c1:
-        st.markdown("##### 🦴 Right Proximal Femur — Colored Anatomy (Radiograph Left / Marker 'R')")
-        r_roi = femur_rois.get("Right", {})
-        if r_roi.get("present"):
-            st.image(cv2.cvtColor(r_roi["overlay_bgr"], cv2.COLOR_BGR2RGB), use_container_width=True)
-            r_sp = r_roi.get('pixel_spacing_mm', 0.175)
-            r_w_mm = r_roi['width_px'] * r_sp
-            r_h_mm = r_roi['height_px'] * r_sp
-            r_area_cm2 = r_roi['femur_area'] * (r_sp / 10.0) ** 2
-            st.caption(f"**Physical Field:** {r_w_mm:.1f} × {r_h_mm:.1f} mm ({r_w_mm/10:.1f} × {r_h_mm/10:.1f} cm) | **Anatomical Area:** {r_area_cm2:.1f} cm² | **Scale:** {r_sp:.3f} mm/px")
-        else:
-            st.info("Right proximal femur not identified in field of view.")
+# 8. Image-quality warnings and the implant warning
+st.divider()
+st.subheader("8. Image Quality & Implant Warnings")
+q_info = artefact_rep["quality"]
+if artefact_rep["implant_suspected"]:
+    st.warning(
+        f"⚠️ **Suspected Metallic Implant Detected:** {artefact_rep['implant_area_pct']:.2f}% of bone area "
+        f"exceeds 99.8th percentile saturated intensity. Morphometry and bone measurements may be affected."
+    )
+for w_msg in q_info["warnings"]:
+    st.warning(f"⚠️ **Image Quality Warning:** {w_msg}")
+for w_msg in loc["warnings"]:
+    st.warning(f"⚠️ **Localisation Warning:** {w_msg}")
+for w_msg in rois["warnings"]:
+    st.warning(f"⚠️ **ROI Warning:** {w_msg}")
 
-    with roi_c2:
-        st.markdown("##### 🦴 Left Proximal Femur — Colored Anatomy (Radiograph Right)")
-        l_roi = femur_rois.get("Left", {})
-        if l_roi.get("present"):
-            st.image(cv2.cvtColor(l_roi["overlay_bgr"], cv2.COLOR_BGR2RGB), use_container_width=True)
-            l_sp = l_roi.get('pixel_spacing_mm', 0.175)
-            l_w_mm = l_roi['width_px'] * l_sp
-            l_h_mm = l_roi['height_px'] * l_sp
-            l_area_cm2 = l_roi['femur_area'] * (l_sp / 10.0) ** 2
-            st.caption(f"**Physical Field:** {l_w_mm:.1f} × {l_h_mm:.1f} mm ({l_w_mm/10:.1f} × {l_h_mm/10:.1f} cm) | **Anatomical Area:** {l_area_cm2:.1f} cm² | **Scale:** {l_sp:.3f} mm/px")
-        else:
-            st.info("Left proximal femur not identified in field of view.")
+if not analysis["warnings"]:
+    st.success(
+        f"✅ **All Quality & Implant Checks Passed** — Sharpness={q_info['sharpness_laplacian_var']:.1f}, "
+        f"Contrast={q_info['contrast_std']:.1f}, Overexposure={q_info['overexposure_pct']:.2f}%."
+    )
 
-    st.markdown("---")
+# 9. Quality review block: 5-check AI QA verdict + reviewer decision control stored per image
+st.divider()
+st.subheader("9. Quality Review & Human Decision")
+if qa_results["status"] == "VERIFIED":
+    st.success(f"**{qa_results['verdict_title']}** — {qa_results['summary']}")
+else:
+    st.warning(f"**{qa_results['verdict_title']}** — {qa_results['summary']}")
 
-    # 2. ORTHOPEDIC MORPHOMETRY & CCD / NSA ANGLE CALCULATION
-    st.markdown("#### 📐 2. Orthopedic Morphometry & CCD Angle Calculation (NSA & DEXA Box)")
-    st.caption("Quantitative geometric axis analysis: 🟡 Cortical Contour | 🔷 Cyan Neck & Shaft Axes | 🔷 DEXA Isthmus Box | ⚪ Center of Rotation")
+with st.expander(f"🔎 5-Check AI QA Checklist ({qa_results['passed_count']}/{qa_results['total_checks']} Passed)", expanded=False):
+    st.dataframe(pd.DataFrame(qa_results["checklist"]), use_container_width=True, hide_index=True)
 
-    def format_dim(mm_val, px_val=None, mode="Dual Format (mm & cm)"):
-        if mm_val is None:
-            return "N/A"
-        cm_val = mm_val / 10.0
-        px_suffix = f" | {int(px_val)} px" if px_val is not None else ""
-        if mode == "Millimeters (mm)":
-            return f"{mm_val:.1f} mm{px_suffix}"
-        elif mode == "Centimeters (cm)":
-            return f"{cm_val:.2f} cm{px_suffix}"
-        else:
-            return f"{mm_val:.1f} mm ({cm_val:.2f} cm{px_suffix})"
+existing_rev = st.session_state["reviewer_decisions"].get(case_id, {})
+decision_options = ["Accept", "Reject", "Needs review"]
+default_idx = decision_options.index(existing_rev["decision"]) if existing_rev.get("decision") in decision_options else 2
 
-    def format_box_dim(w_mm, h_mm, w_px=None, h_px=None, mode="Dual Format (mm & cm)"):
-        if w_mm is None or h_mm is None:
-            return "N/A"
-        w_cm = w_mm / 10.0
-        h_cm = h_mm / 10.0
-        px_suffix = f" | {int(w_px)} × {int(h_px)} px" if (w_px is not None and h_px is not None) else ""
-        if mode == "Millimeters (mm)":
-            return f"{w_mm:.1f} × {h_mm:.1f} mm{px_suffix}"
-        elif mode == "Centimeters (cm)":
-            return f"{w_cm:.2f} × {h_cm:.2f} cm{px_suffix}"
-        else:
-            return f"{w_mm:.1f}×{h_mm:.1f} mm ({w_cm:.2f}×{h_cm:.2f} cm{px_suffix})"
+with st.form(key=f"review_form_{case_id}"):
+    r_c1, r_c2 = st.columns([1, 2])
+    with r_c1:
+        rev_decision = st.selectbox("Reviewer Decision", decision_options, index=default_idx)
+        rev_code = st.text_input("Reviewer ID / Initials", value=existing_rev.get("reviewer", ""))
+    with r_c2:
+        rev_comment = st.text_area("Reviewer Comment", value=existing_rev.get("comment", ""))
+    submitted_rev = st.form_submit_button("💾 Save Reviewer Decision")
 
-    morph_c1, morph_c2 = st.columns(2)
-    with morph_c1:
-        st.markdown("##### 📐 Right Femur Orthopedic Morphometry & NSA Angle")
-        if r_roi.get("present") and "morphometry_overlay_bgr" in r_roi:
-            st.image(cv2.cvtColor(r_roi["morphometry_overlay_bgr"], cv2.COLOR_BGR2RGB), use_container_width=True)
-            
-            # Clinical Morphometric Scorecards (Dual Output: mm, cm & px)
-            if r_roi.get("nsa_deg") is not None:
-                m_c1, m_c2, m_c3 = st.columns(3)
-                with m_c1:
-                    st.metric("Neck-Shaft Angle (NSA)", f"{r_roi['nsa_deg']:.1f}°")
-                    st.caption(f"**Classification:** {r_roi.get('nsa_status', 'N/A')}")
-                with m_c2:
-                    st.metric("Minimal Neck Width", format_dim(r_roi.get("neck_width_mm"), r_roi.get("neck_width_px"), unit_display))
-                    st.caption(f"Isthmus: {r_roi.get('neck_width_mm', 0):.1f} mm / {r_roi.get('neck_width_cm', 0):.2f} cm / {int(r_roi.get('neck_width_px', 0))} px")
-                with m_c3:
-                    st.metric("Femoral Head Ø", format_dim(r_roi.get("head_diameter_mm"), r_roi.get("head_radius_px", 0)*2, unit_display))
-                    st.caption(f"Radius: {format_dim(r_roi.get('head_radius_mm'), r_roi.get('head_radius_px'), unit_display)} | CWR: {r_roi.get('cortical_ratio', 0.82):.2f}")
+if submitted_rev:
+    saved_rec = save_reviewer_decision(
+        REVIEW_LOG_PATH, case_id=case_id, decision=rev_decision, comment=rev_comment, reviewer=rev_code
+    )
+    st.session_state["reviewer_decisions"][case_id] = saved_rec
+    st.success(f"Saved decision '{rev_decision}' for {case_id}.")
 
-                box_wp = r_roi.get('dexa_box_w_px', r_roi.get('neck_width_px', 0) * 1.12)
-                box_hp = r_roi.get('dexa_box_h_px', r_roi.get('neck_width_px', 0) * 0.65)
-                st.markdown(
-                    f"<div style='background-color: var(--secondary-background-color); border: 1.5px solid #0284C7; border-radius: 6px; padding: 6px 12px; margin-top: 4px; margin-bottom: 8px; font-size: 0.88rem;'>"
-                    f"🔷 <b>DEXA Neck ROI Box:</b> {format_box_dim(r_roi.get('dexa_box_w_mm'), r_roi.get('dexa_box_h_mm'), box_wp, box_hp, unit_display)} &nbsp;|&nbsp; "
-                    f"<b>Calibration Scale:</b> {r_roi.get('pixel_spacing_mm', 0.175):.3f} mm/px"
-                    f"</div>",
-                    unsafe_allow_html=True
-                )
+active_rev = st.session_state["reviewer_decisions"].get(
+    case_id, {"decision": rev_decision, "reviewer": rev_code, "comment": rev_comment}
+)
 
-            _, r_png = cv2.imencode(".png", r_roi["crop_bgr"])
-            st.download_button("📥 Export Right Femur Crop (PNG)", data=r_png.tobytes(), file_name=f"{case_id}_femur_right.png", mime="image/png", use_container_width=True)
-        else:
-            st.info("Right femur morphometry not available.")
+# 10. Downloads: Extended PDF report AND CSV (one row per image and side)
+st.divider()
+st.subheader("10. Downloads (PDF Report & CSV Export)")
+d1, d2 = st.columns(2)
 
-    with morph_c2:
-        st.markdown("##### 📐 Left Femur Orthopedic Morphometry & NSA Angle")
-        if l_roi.get("present") and "morphometry_overlay_bgr" in l_roi:
-            st.image(cv2.cvtColor(l_roi["morphometry_overlay_bgr"], cv2.COLOR_BGR2RGB), use_container_width=True)
-            
-            # Clinical Morphometric Scorecards (Dual Output: mm, cm & px)
-            if l_roi.get("nsa_deg") is not None:
-                m_c1, m_c2, m_c3 = st.columns(3)
-                with m_c1:
-                    st.metric("Neck-Shaft Angle (NSA)", f"{l_roi['nsa_deg']:.1f}°")
-                    st.caption(f"**Classification:** {l_roi.get('nsa_status', 'N/A')}")
-                with m_c2:
-                    st.metric("Minimal Neck Width", format_dim(l_roi.get("neck_width_mm"), l_roi.get("neck_width_px"), unit_display))
-                    st.caption(f"Isthmus: {l_roi.get('neck_width_mm', 0):.1f} mm / {l_roi.get('neck_width_cm', 0):.2f} cm / {int(l_roi.get('neck_width_px', 0))} px")
-                with m_c3:
-                    st.metric("Femoral Head Ø", format_dim(l_roi.get("head_diameter_mm"), l_roi.get("head_radius_px", 0)*2, unit_display))
-                    st.caption(f"Radius: {format_dim(l_roi.get('head_radius_mm'), l_roi.get('head_radius_px'), unit_display)} | CWR: {l_roi.get('cortical_ratio', 0.82):.2f}")
-
-                box_wp_l = l_roi.get('dexa_box_w_px', l_roi.get('neck_width_px', 0) * 1.12)
-                box_hp_l = l_roi.get('dexa_box_h_px', l_roi.get('neck_width_px', 0) * 0.65)
-                st.markdown(
-                    f"<div style='background-color: var(--secondary-background-color); border: 1.5px solid #0284C7; border-radius: 6px; padding: 6px 12px; margin-top: 4px; margin-bottom: 8px; font-size: 0.88rem;'>"
-                    f"🔷 <b>DEXA Neck ROI Box:</b> {format_box_dim(l_roi.get('dexa_box_w_mm'), l_roi.get('dexa_box_h_mm'), box_wp_l, box_hp_l, unit_display)} &nbsp;|&nbsp; "
-                    f"<b>Calibration Scale:</b> {l_roi.get('pixel_spacing_mm', 0.175):.3f} mm/px"
-                    f"</div>",
-                    unsafe_allow_html=True
-                )
-
-            _, l_png = cv2.imencode(".png", l_roi["crop_bgr"])
-            st.download_button("📥 Export Left Femur Crop (PNG)", data=l_png.tobytes(), file_name=f"{case_id}_femur_left.png", mime="image/png", use_container_width=True)
-        else:
-            st.info("Left femur morphometry not available.")
-
-    # ---------------- ADD-ON 2: AI QUALITY ASSURANCE SUPERVISOR ----------------
-    st.divider()
-    st.subheader("🤖 AI Quality Assurance (QA) Supervisor")
-    st.caption("Autonomous clinical validation agent evaluating bilateral completeness, symmetry indices, FOV margins, and artifact interference.")
-
-    if qa_results["status"] == "VERIFIED":
-        st.success(f"**{qa_results['verdict_title']}** — {qa_results['summary']}")
-    else:
-        st.warning(f"**{qa_results['verdict_title']}** — {qa_results['summary']}")
-
-    with st.expander(f"🔎 Quality Assurance Checklist ({qa_results['passed_count']}/{qa_results['total_checks']} Passed)", expanded=False):
-        qa_df = pd.DataFrame(qa_results["checklist"])
-        st.dataframe(qa_df, use_container_width=True, hide_index=True)
-
-    # ---------------- QUANTITATIVE MEASUREMENTS ----------------
-    st.divider()
-    t_c1, t_c2 = st.columns([1, 1])
-
-    with t_c1:
-        st.markdown("#### Quantitative Structure Inventory (Dual: cm² & px)")
-        rows = []
-        for cname in CLASS_NAMES[1:]:
-            s_data = stats.get(cname, {})
-            a_px = s_data.get('area', 0)
-            a_cm2 = a_px * (pixel_spacing / 10.0) ** 2 if a_px > 0 else 0.0
-            rows.append({
-                "Landmark": cname,
-                "Status": "Identified" if s_data.get("present") else "Not Visualized",
-                "Area (cm² / px)": f"{a_cm2:.2f} cm² ({a_px:,} px)" if a_px > 0 else "-",
-                "% Bone": f"{s_data.get('pct_of_bone', 0.0):.2f}%"
-            })
-        st.dataframe(pd.DataFrame(rows), use_container_width=True, hide_index=True, height=360)
-
-    with t_c2:
-        st.markdown("#### Bilateral Symmetry Assessment (Dual: cm² & px)")
-        pairs = [
-            ("Femoral Shaft / Head", "FemurL", "FemurR"),
-            ("Iliac Wing", "IliumL", "IliumR"),
-            ("Acetabular Cup", "AcetabulumL", "AcetabulumR"),
-            ("Pubic Bone", "PubisL", "PubisR"),
-            ("Ischium", "IschiumL", "IschiumR"),
-            ("Greater Trochanter", "GreaterTrochanterL", "GreaterTrochanterR"),
-        ]
-        sym_rows = []
-        for feat, l_key, r_key in pairs:
-            la = stats.get(l_key, {}).get("area", 0)
-            ra = stats.get(r_key, {}).get("area", 0)
-            la_cm2 = la * (pixel_spacing / 10.0) ** 2
-            ra_cm2 = ra * (pixel_spacing / 10.0) ** 2
-            if la > 0 and ra > 0:
-                r_val = la / ra
-                assess = "Balanced" if 0.88 <= r_val <= 1.12 else "Asymmetric"
-                r_text = f"{r_val:.3f}"
-            else:
-                r_text = "-"
-                assess = "Partial"
-            sym_rows.append({
-                "Anatomical Feature": feat,
-                "Left Area (cm² / px)": f"{la_cm2:.2f} cm² ({la:,} px)" if la > 0 else "N/A",
-                "Right Area (cm² / px)": f"{ra_cm2:.2f} cm² ({ra:,} px)" if ra > 0 else "N/A",
-                "L/R Ratio": r_text,
-                "Clinical Assessment": assess
-            })
-        st.dataframe(pd.DataFrame(sym_rows), use_container_width=True, hide_index=True, height=360)
-
-    # ---------------- ONE-CLICK DOCUMENTATION DOWNLOAD ----------------
-    st.divider()
-    st.markdown("### 📑 Clinical Documentation & Exports")
-    d1, d2, d3 = st.columns([2, 1, 1])
-
-    with d1:
-        st.write("Export a complete, publication-ready clinical diagnostic PDF document containing patient details, embedded visual maps, quantitative bone tables, and bilateral symmetry findings.")
-
-    with d2:
-        if generate_pdf_report is not None:
-            tmp_pdf = tempfile.mktemp(suffix=".pdf")
-            generate_pdf_report(
-                output_pdf_path=tmp_pdf,
-                image_id=case_id,
-                orig_bgr=orig_bgr,
-                color_map_bgr=multi_overlay,
-                triptych_bgr=triptych_bgr,
-                class_stats=stats,
-                total_bone_pct=bone_pct,
-                model_name="Radiology AI CAD Workstation",
-                qa_results=qa_results,
-                femur_rois=femur_rois,
-                pixel_spacing_mm=pixel_spacing,
-            )
-            with open(tmp_pdf, "rb") as f_pdf:
-                st.download_button(
-                    label="📑 Download PDF Medical Report",
-                    data=f_pdf.read(),
-                    file_name=f"Radiology_Report_{case_id}.pdf",
-                    mime="application/pdf",
-                    use_container_width=True
-                )
-
-    with d3:
-        _, trip_jpg = cv2.imencode(".jpg", triptych_bgr, [int(cv2.IMWRITE_JPEG_QUALITY), 95])
+with d1:
+    tmp_pdf = tempfile.mktemp(suffix=".pdf")
+    generate_pdf_report(
+        output_pdf_path=tmp_pdf,
+        image_id=case_id,
+        orig_bgr=orig_bgr,
+        color_map_bgr=multi_overlay,
+        triptych_bgr=triptych_bgr,
+        class_stats=stats,
+        total_bone_pct=analysis["bone_pct"],
+        model_name="Radiology AI CAD Workstation",
+        qa_results=qa_results,
+        femur_rois=rois,
+        pixel_spacing_mm=pixel_spacing,
+        preprocessing_info=artefact_rep,
+        confidence_info=seg["confidence"],
+        roi_measurements=rois,
+        reviewer_decision=active_rev,
+        include_advanced_nsa=show_advanced_nsa,
+    )
+    with open(tmp_pdf, "rb") as f_pdf:
         st.download_button(
-            label="📥 Download Triptych (JPG)",
-            data=trip_jpg.tobytes(),
-            file_name=f"{case_id}_triptych.jpg",
-            mime="image/jpeg",
-            use_container_width=True
+            label="📑 Download PDF Medical Report",
+            data=f_pdf.read(),
+            file_name=f"Radiology_Report_{case_id}.pdf",
+            mime="application/pdf",
+            use_container_width=True,
         )
 
-else:
-    st.info("👆 Upload any AP radiograph or select a clinical benchmark case to begin automated analysis.")
+with d2:
+    csv_rows = build_case_csv_rows(case_id, analysis, reviewer_record=active_rev)
+    csv_bytes = pd.DataFrame(csv_rows).to_csv(index=False).encode("utf-8")
+    st.download_button(
+        label="📊 Download Measurements & Review CSV",
+        data=csv_bytes,
+        file_name=f"{case_id}_measurements_and_review.csv",
+        mime="text/csv",
+        use_container_width=True,
+    )
