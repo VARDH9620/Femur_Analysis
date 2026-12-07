@@ -1,0 +1,5 @@
+metric,unet_mean,unet_std,baseline_mean,baseline_std
+Binary Bone Dice (vs _gtmask),0.9821,0.0075,0.7986,0.0616
+Binary Bone IoU (vs _gtmask),0.965,0.0143,0.6687,0.0821
+Femur Left Dice (class 3),0.9667,0.0179,0.2123,0.0692
+Femur Right Dice (class 4),0.9668,0.025,0.2117,0.0623

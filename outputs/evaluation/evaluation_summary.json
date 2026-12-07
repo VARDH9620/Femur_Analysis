@@ -1,0 +1,28 @@
+{
+  "n_cases": 19,
+  "device": "cuda",
+  "pixel_spacing_mm": 0.175,
+  "segmentation": {
+    "unet_mean_dice": 0.8771,
+    "unet_mean_iou": 0.7819,
+    "baseline_mean_dice": 0.7719,
+    "baseline_mean_iou": 0.6318
+  },
+  "localisation": {
+    "mean_centroid_error_px": 7.6937,
+    "mean_centroid_error_mm": 1.3453
+  },
+  "mean_stage_times_ms": {
+    "preprocessing_ms": 307.29,
+    "segmentation_unet_ms": 933.88,
+    "segmentation_baseline_ms": 21.65,
+    "localisation_ms": 83.33,
+    "roi_measurements_ms": 138.2,
+    "qa_supervisor_ms": 18.23
+  },
+  "artifacts": {
+    "results_csv": "E:\\bone\\outputs\\evaluation\\results.csv",
+    "comparison_chart": "E:\\bone\\outputs\\evaluation\\segmentation_comparison.png",
+    "preprocessing_comparison": "E:\\bone\\outputs\\evaluation\\preprocessing_comparison.png"
+  }
+}

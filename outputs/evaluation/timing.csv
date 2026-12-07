@@ -1,0 +1,6 @@
+stage,mean_ms,std_ms
+preprocess_ms,6.49,1.8
+binary_inference_ms,118.14,45.39
+multi_inference_ms,214.89,67.25
+postprocess_ms,671.16,117.26
+baseline_ms,140.98,24.73

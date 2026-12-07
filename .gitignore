@@ -34,7 +34,7 @@ data/
 # owner_features.py
 
 # Generated Outputs & Temp Runs (keep pre-computed evaluation summary for web deploy)
-outputs/
+outputs/*
 !outputs/evaluation/
 outputs/evaluation/worst_cases/
 */outputs/

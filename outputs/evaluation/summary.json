@@ -1,0 +1,309 @@
+{
+  "timestamp_utc": "2026-12-07T15:43:42.351035+00:00",
+  "git_commit": "38ac2e1",
+  "config": {
+    "data_root": "E:\\bone\\proximal_femur_analysis_master\\data\\raw\\pelvis_xray.v5i.coco",
+    "split": "test",
+    "n_images": 19,
+    "models_mode": "both",
+    "use_ultra": true,
+    "use_tta": true,
+    "scales": [
+      512,
+      640
+    ],
+    "seed": 42,
+    "pixel_spacing_mm": 0.175,
+    "pixel_spacing_assumption": "Assumes fixed detector spacing when DICOM PixelSpacing is absent.",
+    "device": "cuda"
+  },
+  "checkpoints": {
+    "binary_ckpt": "best_bone_v2.pt",
+    "binary_sha256": "6cf985cd4d6d67e2172c21dde156a34f7983fd4241ff9e42548729bfbae92698",
+    "pelvis_ckpt": "best_pelvis_v2.pt",
+    "pelvis_sha256": "5d4ed64100214b5fd973769d1d286fb0d5c9d00ee5fe2deffae425a98f2c7e05"
+  },
+  "library_versions": {
+    "python": "3.13.13",
+    "torch": "2.6.0+cu124",
+    "monai": "1.6.1",
+    "opencv": "5.0.0",
+    "numpy": "2.5.4",
+    "scipy": "1.18.1",
+    "pandas": "3.1.1"
+  },
+  "aggregates": {
+    "unet_binary_dice": {
+      "n": 19,
+      "mean": 0.9821,
+      "std": 0.0075,
+      "median": 0.9845,
+      "min": 0.9611,
+      "max": 0.9907,
+      "ci95_low": 0.9785,
+      "ci95_high": 0.985
+    },
+    "unet_binary_iou": {
+      "n": 19,
+      "mean": 0.965,
+      "std": 0.0143,
+      "median": 0.9695,
+      "min": 0.9252,
+      "max": 0.9815,
+      "ci95_low": 0.958,
+      "ci95_high": 0.9705
+    },
+    "unet_binary_precision": {
+      "n": 19,
+      "mean": 0.9789,
+      "std": 0.0087,
+      "median": 0.9813,
+      "min": 0.9584,
+      "max": 0.9892,
+      "ci95_low": 0.9749,
+      "ci95_high": 0.9825
+    },
+    "unet_binary_recall": {
+      "n": 19,
+      "mean": 0.9854,
+      "std": 0.0089,
+      "median": 0.9883,
+      "min": 0.962,
+      "max": 0.9948,
+      "ci95_low": 0.981,
+      "ci95_high": 0.9889
+    },
+    "unet_binary_hd95_px": {
+      "n": 19,
+      "mean": 67.6415,
+      "std": 30.1233,
+      "median": 68.0,
+      "min": 24.0832,
+      "max": 135.6245,
+      "ci95_low": 55.2291,
+      "ci95_high": 80.9019
+    },
+    "unet_binary_hd95_mm": {
+      "n": 19,
+      "mean": 11.8373,
+      "std": 5.2716,
+      "median": 11.9,
+      "min": 4.2146,
+      "max": 23.7343,
+      "ci95_low": 9.6651,
+      "ci95_high": 14.1578
+    },
+    "unet_solid_bone_dice": {
+      "n": 19,
+      "mean": 0.9578,
+      "std": 0.028,
+      "median": 0.969,
+      "min": 0.8717,
+      "max": 0.9799,
+      "ci95_low": 0.9445,
+      "ci95_high": 0.9689
+    },
+    "unet_solid_bone_iou": {
+      "n": 19,
+      "mean": 0.9202,
+      "std": 0.049,
+      "median": 0.9399,
+      "min": 0.7726,
+      "max": 0.9606,
+      "ci95_low": 0.897,
+      "ci95_high": 0.9401
+    },
+    "multi_mean_dice": {
+      "n": 19,
+      "mean": 0.8723,
+      "std": 0.0539,
+      "median": 0.8962,
+      "min": 0.7511,
+      "max": 0.9379,
+      "ci95_low": 0.8469,
+      "ci95_high": 0.8961
+    },
+    "multi_mean_iou": {
+      "n": 19,
+      "mean": 0.7985,
+      "std": 0.0659,
+      "median": 0.8275,
+      "min": 0.6542,
+      "max": 0.8864,
+      "ci95_low": 0.7676,
+      "ci95_high": 0.8277
+    },
+    "unet_femur_l_dice": {
+      "n": 19,
+      "mean": 0.9667,
+      "std": 0.0179,
+      "median": 0.9706,
+      "min": 0.9087,
+      "max": 0.9847,
+      "ci95_low": 0.9579,
+      "ci95_high": 0.9738
+    },
+    "unet_femur_r_dice": {
+      "n": 19,
+      "mean": 0.9668,
+      "std": 0.025,
+      "median": 0.9754,
+      "min": 0.8832,
+      "max": 0.9839,
+      "ci95_low": 0.9543,
+      "ci95_high": 0.9761
+    },
+    "baseline_dice": {
+      "n": 19,
+      "mean": 0.7986,
+      "std": 0.0616,
+      "median": 0.8027,
+      "min": 0.6257,
+      "max": 0.8994,
+      "ci95_low": 0.7684,
+      "ci95_high": 0.8233
+    },
+    "baseline_iou": {
+      "n": 19,
+      "mean": 0.6687,
+      "std": 0.0821,
+      "median": 0.6704,
+      "min": 0.4553,
+      "max": 0.8172,
+      "ci95_low": 0.6301,
+      "ci95_high": 0.7024
+    },
+    "baseline_precision": {
+      "n": 19,
+      "mean": 0.7343,
+      "std": 0.097,
+      "median": 0.7328,
+      "min": 0.462,
+      "max": 0.9243,
+      "ci95_low": 0.6879,
+      "ci95_high": 0.7752
+    },
+    "baseline_recall": {
+      "n": 19,
+      "mean": 0.8891,
+      "std": 0.0656,
+      "median": 0.9088,
+      "min": 0.7664,
+      "max": 0.9869,
+      "ci95_low": 0.8598,
+      "ci95_high": 0.917
+    },
+    "baseline_hd95_px": {
+      "n": 19,
+      "mean": 264.9142,
+      "std": 87.1312,
+      "median": 231.8098,
+      "min": 168.7602,
+      "max": 447.7527,
+      "ci95_low": 227.6222,
+      "ci95_high": 303.5799
+    },
+    "baseline_hd95_mm": {
+      "n": 19,
+      "mean": 46.36,
+      "std": 15.248,
+      "median": 40.5667,
+      "min": 29.533,
+      "max": 78.3567,
+      "ci95_low": 39.8339,
+      "ci95_high": 53.1265
+    },
+    "baseline_femur_l_dice": {
+      "n": 19,
+      "mean": 0.2123,
+      "std": 0.0692,
+      "median": 0.2328,
+      "min": 0.0408,
+      "max": 0.2896,
+      "ci95_low": 0.1784,
+      "ci95_high": 0.2419
+    },
+    "baseline_femur_r_dice": {
+      "n": 19,
+      "mean": 0.2117,
+      "std": 0.0623,
+      "median": 0.225,
+      "min": 0.0402,
+      "max": 0.3079,
+      "ci95_low": 0.1809,
+      "ci95_high": 0.238
+    },
+    "mean_landmark_err_px": {
+      "n": 19,
+      "mean": 10.8772,
+      "std": 9.6496,
+      "median": 9.037,
+      "min": 2.697,
+      "max": 44.398,
+      "ci95_low": 7.2455,
+      "ci95_high": 15.2949
+    },
+    "mean_landmark_err_mm": {
+      "n": 19,
+      "mean": 1.9035,
+      "std": 1.6888,
+      "median": 1.581,
+      "min": 0.472,
+      "max": 7.77,
+      "ci95_low": 1.2678,
+      "ci95_high": 2.6767
+    }
+  },
+  "side_labelling_accuracy": 1.0,
+  "wilcoxon_unet_vs_baseline": {
+    "n_pairs": 19,
+    "mean_diff": 0.1835,
+    "stat": 0.0,
+    "p_value": 3.814697265625e-06,
+    "note": "Wilcoxon signed-rank test: statistically significant (p < 0.05) (p=3.81e-06)."
+  },
+  "timing_summary": [
+    {
+      "stage": "preprocess_ms",
+      "mean_ms": 6.49,
+      "std_ms": 1.8
+    },
+    {
+      "stage": "binary_inference_ms",
+      "mean_ms": 118.14,
+      "std_ms": 45.39
+    },
+    {
+      "stage": "multi_inference_ms",
+      "mean_ms": 214.89,
+      "std_ms": 67.25
+    },
+    {
+      "stage": "postprocess_ms",
+      "mean_ms": 671.16,
+      "std_ms": 117.26
+    },
+    {
+      "stage": "baseline_ms",
+      "mean_ms": 140.98,
+      "std_ms": 24.73
+    }
+  ],
+  "worst_cases": {
+    "unet_binary_dice": [
+      "worst_unet_binary_dice_1_Hip_141_raw_jpg.rf.png",
+      "worst_unet_binary_dice_2_Hip_171_raw_jpg.rf.png",
+      "worst_unet_binary_dice_3_Hip_104_raw_jpg.rf.png"
+    ],
+    "unet_solid_bone_dice": [
+      "worst_unet_solid_bone_dice_1_Hip_171_raw_jpg.rf.png",
+      "worst_unet_solid_bone_dice_2_Hip_104_raw_jpg.rf.png",
+      "worst_unet_solid_bone_dice_3_Hip_105_raw_jpg.rf.png"
+    ],
+    "multi_mean_dice": [
+      "worst_multi_mean_dice_1_Hip_171_raw_jpg.rf.png",
+      "worst_multi_mean_dice_2_Hip_104_raw_jpg.rf.png",
+      "worst_multi_mean_dice_3_Hip_141_raw_jpg.rf.png"
+    ]
+  }
+}
