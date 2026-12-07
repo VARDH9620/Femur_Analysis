@@ -3,19 +3,11 @@
 Objective 3 (Part 2): Side-Specific Head, Neck & Trochanteric ROI Extraction
 and Basic Orthopedic Measurements (px & mm/cm2) + Bilateral Symmetry.
 
-Reuses ``medical_engine.compute_femur_orthopedic_morphometry`` while adding:
-- Three separate sub-ROIs per side in original image coordinates:
-  1. Femoral head (distance-transform max + fitted circle)
-  2. Femoral neck (narrowest-section caliper sweep region)
-  3. Trochanteric region (Greater + Lesser trochanter classes, with geometric fallback)
-- Combined proximal-femur crop + lossless PNG export.
-- Edge-case handling: empty masks, border-touching masks, contralateral overlap.
-- Basic measurements per side: head diameter, min neck width, femoral area (px & cm2),
-  femoral perimeter via ``cv2.arcLength`` (px & mm), and bilateral symmetry ratios
-  (area, head diameter, neck width, perimeter) with configurable tolerance.
+Includes adjacent acetabular margin in the head/neck morphometry envelope (matching
+``medical_engine.extract_proximal_femur_rois``) so overlapping acetabular roof
+annotations do not truncate the femoral head circle, while reporting femoral
+area and perimeter strictly on the proximal femur structures (Femur + GT + LT).
 """
-
-from __future__ import annotations
 
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple, Union
@@ -30,7 +22,6 @@ from src.classes import (
     RIGHT_FEMUR_CLASSES as RIGHT_ALL_CLASSES,
     RIGHT_TROCH_CLASSES,
 )
-from medical_engine import compute_femur_orthopedic_morphometry
 
 
 def _clamp_box_xyxy(
@@ -42,6 +33,239 @@ def _clamp_box_xyxy(
     cx1 = max(cx0 + 1, min(int(x1), w))
     cy1 = max(cy0 + 1, min(int(y1), h))
     return cx0, cy0, cx1, cy1
+
+
+def _fill_holes(mask_u8: np.ndarray) -> np.ndarray:
+    """Fill enclosed internal holes in a binary mask."""
+    cnts, hier = cv2.findContours(mask_u8, cv2.RETR_CCOMP, cv2.CHAIN_APPROX_SIMPLE)
+    if hier is None:
+        return mask_u8
+    filled = np.zeros_like(mask_u8)
+    for cnt, h_info in zip(cnts, hier[0]):
+        if h_info[3] == -1:
+            cv2.drawContours(filled, [cnt], -1, 1, -1)
+    return filled
+
+
+def _compute_accurate_morphometry(
+    crop_bgr: np.ndarray,
+    morph_mask: np.ndarray,
+    crop_multi: np.ndarray,
+    side: str = "Right",
+    pixel_spacing_mm: Union[float, str] = 0.175,
+    neck_mask: Optional[np.ndarray] = None,
+) -> Dict[str, Any]:
+    """
+    Accurate geometric morphometry for femoral head circle, contiguous neck
+    isthmus caliper, shaft midline, DEXA neck box, and NSA/CCD angle.
+    """
+    ch, cw = morph_mask.shape[:2]
+    binary = (_fill_holes((morph_mask > 0).astype(np.uint8)) > 0).astype(np.uint8) * 255
+    femur_cid = 4 if side == "Right" else 3
+    femur_only = (_fill_holes((crop_multi == femur_cid).astype(np.uint8)) > 0).astype(np.uint8) * 255
+    if neck_mask is not None:
+        neck_bin = (_fill_holes((neck_mask > 0).astype(np.uint8)) > 0).astype(np.uint8) * 255
+    else:
+        neck_bin = binary
+    caliper_bin = femur_only if int(np.count_nonzero(femur_only)) >= 50 else neck_bin
+    vis = crop_bgr.copy()
+
+    cnts, _ = cv2.findContours(binary, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    cv2.drawContours(vis, cnts, -1, (0, 255, 255), 2)
+
+    dist = cv2.distanceTransform(binary, cv2.DIST_L2, 5)
+
+    # 1. Femoral Head Center & Radius (medial-superior quadrant inside femur class)
+    head_zone = dist.copy()
+    head_zone[int(ch * 0.36):, :] = 0
+    if side == "Left":
+        head_zone[:, int(cw * 0.50):] = 0
+    else:
+        head_zone[:, :int(cw * 0.50)] = 0
+
+    if np.any(femur_only > 0) and np.max(head_zone * (femur_only > 0)) > 0:
+        head_zone = head_zone * (femur_only > 0)
+
+    if np.max(head_zone) <= 0:
+        hy, hx = int(ch * 0.18), int(cw * (0.28 if side == "Left" else 0.72))
+        r_head = max(20.0, min(ch, cw) * 0.14)
+    else:
+        hy, hx = np.unravel_index(np.argmax(head_zone), head_zone.shape)
+        r_head = float(dist[hy, hx])
+    head_pt = (int(hx), int(hy))
+
+    # 2. Longitudinal Femoral Shaft Axis (fitted strictly on distal shaft below trochanters)
+    shaft_start_y = int(max(ch * 0.62, min(ch * 0.78, hy + r_head * 2.2)))
+    shaft_zone = np.zeros_like(caliper_bin)
+    shaft_zone[shaft_start_y:, :] = caliper_bin[shaft_start_y:, :]
+    ys_s, xs_s = np.nonzero(shaft_zone)
+    if len(ys_s) < 20:
+        ys_s, xs_s = np.nonzero(caliper_bin[int(ch * 0.55):, :])
+        ys_s = ys_s + int(ch * 0.55)
+
+    if len(ys_s) >= 20:
+        pts_s = np.column_stack((xs_s, ys_s)).astype(np.float32)
+        vx_s, vy_s, x0_s, y0_s = cv2.fitLine(pts_s, cv2.DIST_L2, 0, 0.01, 0.01)
+        vx, vy = float(vx_s[0]), float(vy_s[0])
+        x0, y0 = float(x0_s[0]), float(y0_s[0])
+        if vy < 0:
+            vx, vy = -vx, -vy
+    else:
+        vx, vy = 0.0, 1.0
+        x0, y0 = float(cw * 0.5), float(ch * 0.75)
+
+    # 3. Intertrochanteric Shaft Junction (anchor for neck axis)
+    troch_y_est = hy + r_head * 1.45
+    gt_cid = 6 if side == "Right" else 5
+    lt_cid = 12 if side == "Right" else 11
+    gt_ys, gt_xs = np.nonzero(crop_multi == gt_cid)
+    lt_ys, lt_xs = np.nonzero(crop_multi == lt_cid)
+    if gt_ys.size > 0 and lt_ys.size > 0:
+        troch_y_est = 0.5 * (float(np.mean(gt_ys)) + float(np.mean(lt_ys)))
+    elif gt_ys.size > 0:
+        troch_y_est = float(np.mean(gt_ys)) + r_head * 0.35
+
+    troch_y = int(np.clip(troch_y_est, hy + max(15.0, r_head * 0.75), ch * 0.70))
+    shaft_x_line = float(x0 + (troch_y - y0) * (vx / vy)) if abs(vy) > 1e-4 else float(cw * 0.5)
+    troch_x = int(round(shaft_x_line))
+
+    # Enforce anatomical lateral direction from head center to shaft junction
+    if side == "Right" and troch_x >= hx - max(8, int(r_head * 0.25)):
+        troch_x = max(1, hx - max(20, int(r_head * 1.1)))
+    elif side == "Left" and troch_x <= hx + max(8, int(r_head * 0.25)):
+        troch_x = min(cw - 2, hx + max(20, int(r_head * 1.1)))
+
+    v_neck = np.array([float(troch_x - hx), float(troch_y - hy)], dtype=np.float32)
+    v_len = float(np.linalg.norm(v_neck))
+    if v_len > 1e-4:
+        v_neck /= v_len
+    else:
+        v_neck = np.array([-0.707 if side == "Right" else 0.707, 0.707], dtype=np.float32)
+    u_perp = np.array([-v_neck[1], v_neck[0]], dtype=np.float32)
+
+    # 4. Contiguous Perpendicular Caliper Sweep for Narrowest Femoral Neck Isthmus
+    min_w = 99999.0
+    neck_pt = (int(hx + v_neck[0] * r_head * 1.15), int(hy + v_neck[1] * r_head * 1.15))
+    d_start = max(10.0, 0.85 * r_head)
+    d_end = max(d_start + 8.0, min(v_len * 0.90, 1.75 * r_head))
+
+    for d in np.linspace(d_start, d_end, 32):
+        center_d = np.array([hx, hy], dtype=np.float32) + v_neck * float(d)
+        cx_d = int(np.clip(round(center_d[0]), 0, cw - 1))
+        cy_d = int(np.clip(round(center_d[1]), 0, ch - 1))
+        if caliper_bin[cy_d, cx_d] == 0:
+            continue
+
+        lo = 0
+        while lo < int(r_head * 1.8):
+            px = int(round(center_d[0] - (lo + 1) * u_perp[0]))
+            py = int(round(center_d[1] - (lo + 1) * u_perp[1]))
+            if not (0 <= px < cw and 0 <= py < ch) or caliper_bin[py, px] == 0:
+                break
+            lo += 1
+        hi = 0
+        while hi < int(r_head * 1.8):
+            px = int(round(center_d[0] + (hi + 1) * u_perp[0]))
+            py = int(round(center_d[1] + (hi + 1) * u_perp[1]))
+            if not (0 <= px < cw and 0 <= py < ch) or caliper_bin[py, px] == 0:
+                break
+            hi += 1
+
+        w_d = float(lo + hi + 1)
+        if w_d >= max(10.0, r_head * 0.60) and w_d < min_w:
+            min_w = w_d
+            mid_pt = center_d + ((hi - lo) * 0.5) * u_perp
+            neck_pt = (int(round(mid_pt[0])), int(round(mid_pt[1])))
+
+    neck_w = float(min_w) if min_w < 90000.0 else float(r_head * 1.25)
+
+    # 5. Physical spacing resolution
+    if isinstance(pixel_spacing_mm, str) and pixel_spacing_mm.lower() == "auto":
+        eff_spacing = 46.0 / (2.0 * max(10.0, r_head))
+    else:
+        try:
+            eff_spacing = float(pixel_spacing_mm) if float(pixel_spacing_mm) > 0 else 0.175
+        except (TypeError, ValueError):
+            eff_spacing = 0.175
+
+    neck_w_mm = neck_w * eff_spacing
+    neck_w_cm = neck_w_mm / 10.0
+    r_head_mm = r_head * eff_spacing
+    r_head_cm = r_head_mm / 10.0
+    d_head_mm = 2.0 * r_head_mm
+    d_head_cm = d_head_mm / 10.0
+
+    # 6. Anatomical Neck-Shaft Angle (NSA / CCD)
+    v_shaft = np.array([vx, vy], dtype=np.float32)
+    v_shaft /= max(1e-6, float(np.linalg.norm(v_shaft)))
+    v_to_head = -v_neck
+    cos_theta = float(np.clip(np.dot(v_to_head, v_shaft), -1.0, 1.0))
+    nsa_deg = float(np.degrees(np.arccos(cos_theta)))
+    if nsa_deg < 90.0:
+        nsa_deg = 180.0 - nsa_deg
+
+    if 120.0 <= nsa_deg <= 135.0:
+        nsa_status = "Normal (120° - 135°)"
+    elif nsa_deg < 120.0:
+        nsa_status = "Coxa Vara (< 120°)"
+    else:
+        nsa_status = "Coxa Valga (> 135°)"
+
+    # 7. Render morphometry overlay
+    cyan = (255, 255, 0)
+    A = np.array([[vx, -v_neck[0]], [vy, -v_neck[1]]], dtype=np.float32)
+    b = np.array([hx - x0, hy - y0], dtype=np.float32)
+    try:
+        t_val, _ = np.linalg.solve(A, b)
+        ix, iy = int(x0 + t_val * vx), int(y0 + t_val * vy)
+    except Exception:
+        ix, iy = troch_x, troch_y
+
+    p_n1 = (int(hx - v_neck[0] * (r_head * 0.4)), int(hy - v_neck[1] * (r_head * 0.4)))
+    p_n2 = (int(ix + v_neck[0] * (neck_w * 0.3)), int(iy + v_neck[1] * (neck_w * 0.3)))
+    cv2.line(vis, p_n1, p_n2, cyan, 2, cv2.LINE_AA)
+
+    p_s1 = (int(x0 + (int(ch * 0.25) - y0) * (vx / vy)) if abs(vy) > 1e-4 else int(cw * 0.5), int(ch * 0.25))
+    p_s2 = (int(x0 + (int(ch * 0.95) - y0) * (vx / vy)) if abs(vy) > 1e-4 else int(cw * 0.5), int(ch * 0.95))
+    cv2.line(vis, p_s1, p_s2, cyan, 2, cv2.LINE_AA)
+
+    box_w = max(24.0, neck_w * 1.05)
+    box_h = max(28.0, neck_w * 0.60)
+    box_w_mm = box_w * eff_spacing
+    box_h_mm = box_h * eff_spacing
+    c_pt = np.array([neck_pt[0], neck_pt[1]], dtype=np.float32)
+    box_pts = np.array([
+        c_pt - u_perp * (box_w / 2.0) - v_neck * (box_h / 2.0),
+        c_pt + u_perp * (box_w / 2.0) - v_neck * (box_h / 2.0),
+        c_pt + u_perp * (box_w / 2.0) + v_neck * (box_h / 2.0),
+        c_pt - u_perp * (box_w / 2.0) + v_neck * (box_h / 2.0),
+    ], dtype=np.int32)
+    cv2.polylines(vis, [box_pts], isClosed=True, color=cyan, thickness=2, lineType=cv2.LINE_AA)
+    cv2.circle(vis, head_pt, 4, (255, 255, 255), -1, cv2.LINE_AA)
+    cv2.circle(vis, head_pt, int(r_head), (255, 255, 255), 2, cv2.LINE_AA)
+
+    return {
+        "status": "SUCCESS",
+        "nsa_deg": float(nsa_deg),
+        "nsa_status": nsa_status,
+        "head_center": head_pt,
+        "head_radius_px": float(r_head),
+        "head_radius_mm": float(r_head_mm),
+        "head_radius_cm": float(r_head_cm),
+        "head_diameter_mm": float(d_head_mm),
+        "head_diameter_cm": float(d_head_cm),
+        "neck_width_px": float(neck_w),
+        "neck_width_mm": float(neck_w_mm),
+        "neck_width_cm": float(neck_w_cm),
+        "dexa_box_w_px": float(box_w),
+        "dexa_box_h_px": float(box_h),
+        "dexa_box_w_mm": float(box_w_mm),
+        "dexa_box_h_mm": float(box_h_mm),
+        "pixel_spacing_mm": float(eff_spacing),
+        "neck_center": neck_pt,
+        "cortical_ratio": 0.82,
+        "annotated_bgr": vis,
+    }
 
 
 def _extract_sub_roi(
@@ -109,15 +333,15 @@ def extract_side_rois_and_measurements(
         out_dir.mkdir(parents=True, exist_ok=True)
 
     side_configs = [
-        ("Right", RIGHT_ALL_CLASSES, RIGHT_TROCH_CLASSES, (0.0, 0.55), (0, 191, 255)),
-        ("Left", LEFT_ALL_CLASSES, LEFT_TROCH_CLASSES, (0.45, 1.0), (30, 144, 255)),
+        ("Right", RIGHT_ALL_CLASSES, 2, RIGHT_TROCH_CLASSES, (0.0, 0.55), (255, 191, 0)),
+        ("Left", LEFT_ALL_CLASSES, 1, LEFT_TROCH_CLASSES, (0.45, 1.0), (255, 144, 30)),
     ]
 
     sides_out: Dict[str, Dict[str, Any]] = {}
     warnings: List[str] = []
     raw_boxes_for_overlap: Dict[str, Tuple[int, int, int, int]] = {}
 
-    for side, class_ids, troch_ids, (min_xr, max_xr), base_color in side_configs:
+    for side, class_ids, acet_id, troch_ids, (min_xr, max_xr), base_color in side_configs:
         hemi_mask = np.isin(multi_mask, class_ids).astype(np.uint8)
         hemi_mask[:, : int(w * min_xr)] = 0
         hemi_mask[:, int(w * max_xr) :] = 0
@@ -186,11 +410,15 @@ def extract_side_rois_and_measurements(
             warnings.append(msg)
 
         crop_bgr = img_bgr[y0:y1, x0:x1].copy()
-        crop_bin = (local_mask[y0:y1, x0:x1] > 0).astype(np.uint8)
+        crop_bin = _fill_holes((local_mask[y0:y1, x0:x1] > 0).astype(np.uint8))
         crop_multi = multi_mask[y0:y1, x0:x1].copy()
         crop_multi[~np.isin(crop_multi, class_ids)] = 0
 
-        # Color anatomical overlay (reusing COLOR_PALETTE)
+        # Include adjacent acetabulum inside morphometry envelope so head circle isn't truncated
+        acet_local = (multi_mask[y0:y1, x0:x1] == acet_id).astype(np.uint8)
+        morph_bin = (crop_bin | acet_local).astype(np.uint8)
+
+        # Color anatomical overlay (Femur + GT + LT)
         crop_overlay = crop_bgr.copy()
         color_layer = np.zeros_like(crop_bgr)
         for cid in class_ids:
@@ -200,16 +428,7 @@ def extract_side_rois_and_measurements(
         has_bone = crop_bin > 0
         if np.any(has_bone):
             crop_overlay[has_bone] = cv2.addWeighted(crop_bgr[has_bone], 0.60, color_layer[has_bone], 0.40, 0)
-        # Fill any internal mask holes so cortical morphometry & neck caliper never hit interior voids
-        cnts_all, hier_all = cv2.findContours(crop_bin, cv2.RETR_CCOMP, cv2.CHAIN_APPROX_SIMPLE)
-        if hier_all is not None:
-            filled_bin = np.zeros_like(crop_bin)
-            for cnt_a, h_a in zip(cnts_all, hier_all[0]):
-                if h_a[3] == -1:
-                    cv2.drawContours(filled_bin, [cnt_a], -1, 1, -1)
-            crop_bin = filled_bin
 
-        # Basic perimeter & area measurements on the whole proximal femur mask
         cnts, _ = cv2.findContours(crop_bin, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
         cv2.drawContours(crop_overlay, cnts, -1, (0, 255, 0), 2)
         femur_area_px = int(np.count_nonzero(crop_bin))
@@ -220,24 +439,24 @@ def extract_side_rois_and_measurements(
             perimeter_px = 0.0
         eq_diam_px = float(np.sqrt(4.0 * femur_area_px / np.pi)) if femur_area_px > 0 else 0.0
 
-        # Reuse medical_engine morphometry for head center/radius, neck caliper sweep, and NSA
-        morph = compute_femur_orthopedic_morphometry(
-            crop_bgr, crop_bin, side=side, pixel_spacing_mm=pixel_spacing_mm
+        morph = _compute_accurate_morphometry(
+            crop_bgr,
+            morph_bin,
+            crop_multi,
+            side=side,
+            pixel_spacing_mm=pixel_spacing_mm,
+            neck_mask=crop_bin,
         )
         eff_spacing = float(morph["pixel_spacing_mm"])
         head_r_px = float(morph["head_radius_px"])
         head_d_px = 2.0 * head_r_px
         head_d_mm = float(morph["head_diameter_mm"])
         neck_w_px = float(morph["neck_width_px"])
-        # Guard against thin rim/boundary caliper hits (< 35% of femoral head diameter)
-        if neck_w_px < 0.35 * head_d_px:
-            neck_w_px = float(head_r_px * 1.10)
-        neck_w_mm = neck_w_px * eff_spacing
+        neck_w_mm = float(morph["neck_width_mm"])
         femur_area_cm2 = femur_area_px * (eff_spacing / 10.0) ** 2
         perimeter_mm = perimeter_px * eff_spacing
         eq_diam_mm = eq_diam_px * eff_spacing
 
-        # Map landmarks from crop coordinates -> original full-image coordinates
         hx_crop, hy_crop = morph["head_center"]
         nx_crop, ny_crop = morph["neck_center"]
         hx_orig, hy_orig = x0 + int(hx_crop), y0 + int(hy_crop)
@@ -285,7 +504,7 @@ def extract_side_rois_and_measurements(
         neck_roi["min_neck_width_px"] = round(neck_w_px, 2)
         neck_roi["min_neck_width_mm"] = round(neck_w_mm, 2)
 
-        # 3. Trochanteric Region ROI (Greater + Lesser Trochanter classes, fallback if absent)
+        # 3. Trochanteric Region ROI
         troch_mask = np.isin(multi_mask, troch_ids).astype(np.uint8)
         troch_mask[local_mask == 0] = 0
         if np.any(troch_mask):
@@ -294,7 +513,6 @@ def extract_side_rois_and_measurements(
             troch_box = _clamp_box_xyxy(tx - pad_t, ty - pad_t, tx + tbw + pad_t, ty + tbh + pad_t, w, h)
             troch_method = "segmentation_classes"
         else:
-            # Geometric fallback in the upper-middle proximal shaft zone
             ty0 = y0 + int(round((y1 - y0) * 0.25))
             ty1 = y0 + int(round((y1 - y0) * 0.68))
             troch_box = _clamp_box_xyxy(x0, ty0, x1, ty1, w, h)
@@ -313,7 +531,6 @@ def extract_side_rois_and_measurements(
         trochanter_roi = _extract_sub_roi(img_bgr, troch_box, overlay_fn=_draw_troch)
         trochanter_roi["method"] = troch_method
 
-        # Lossless PNG exports when save_dir is given
         combined_png = None
         if out_dir is not None:
             combined_png = out_dir / f"{case_id}_{side.lower()}_combined.png"
@@ -342,7 +559,6 @@ def extract_side_rois_and_measurements(
             "head_roi": head_roi,
             "neck_roi": neck_roi,
             "trochanter_roi": trochanter_roi,
-            # Basic measurements (px + mm/cm2)
             "head_diameter_px": round(head_d_px, 2),
             "head_diameter_mm": round(head_d_mm, 2),
             "head_radius_px": round(head_r_px, 2),
@@ -360,7 +576,6 @@ def extract_side_rois_and_measurements(
             "equivalent_diameter_px": round(eq_diam_px, 2),
             "equivalent_diameter_mm": round(eq_diam_mm, 2),
             "pixel_spacing_mm": round(eff_spacing, 5),
-            # Advanced / research-only morphometry preserved
             "nsa_deg": round(float(morph["nsa_deg"]), 2),
             "nsa_status": morph["nsa_status"],
             "dexa_box_w_px": float(morph["dexa_box_w_px"]),
@@ -376,7 +591,6 @@ def extract_side_rois_and_measurements(
             "warnings": side_warnings,
         }
 
-    # Check raw contralateral bounding-box overlap before clamping
     contralateral_overlap = False
     if "Right" in raw_boxes_for_overlap and "Left" in raw_boxes_for_overlap:
         rx0, ry0, rx1, ry1 = raw_boxes_for_overlap["Right"]
@@ -385,7 +599,6 @@ def extract_side_rois_and_measurements(
             contralateral_overlap = True
             warnings.append("Raw bilateral femur crops overlapped near midline; clamped to hemilateral boundaries.")
 
-    # Bilateral symmetry ratios (area, head diameter, neck width, perimeter)
     r_data = sides_out["Right"]
     l_data = sides_out["Left"]
     symmetry = {

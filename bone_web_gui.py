@@ -273,8 +273,8 @@ with st.sidebar:
     )
     enable_tta = st.checkbox(
         "Test-Time Augmentation (Flip TTA)",
-        value=(not is_cpu),
-        help="Horizontal flip ensembling. Optional on CPU for faster turnaround.",
+        value=True,
+        help="Horizontal flip ensembling for sharper, bilaterally consistent predictions.",
     )
 
     st.markdown("#### 3. Calibration & Symmetry")
