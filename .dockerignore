@@ -1,0 +1,17 @@
+.git/
+.gitignore
+.pytest_cache/
+__pycache__/
+*/__pycache__/
+venv/
+.venv_cpu/
+_archive/
+femur_analysis/
+proximal_femur_analysis_master/
+outputs/
+.streamlit/secrets.toml
+*.pdf
+*.log
+*.tmp
+SPEC.md
+specs/

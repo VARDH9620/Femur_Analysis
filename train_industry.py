@@ -17,10 +17,12 @@ from pathlib import Path
 import cv2
 import numpy as np
 import torch
-import torch.nn as nn
 from torch.utils.data import DataLoader, Dataset
 from monai.networks.nets import UNet
 from monai.losses import DiceCELoss
+
+from classes import CLASS_NAMES, NUM_CLASSES
+from config import BASE_DIR, DATA_PELVIS_V5
 
 logging.basicConfig(
     level=logging.INFO,
@@ -29,21 +31,6 @@ logging.basicConfig(
     force=True,
 )
 log = logging.getLogger("trainer")
-
-NUM_CLASSES = 19
-CLASS_NAMES = [
-    "Background",
-    "AcetabulumL", "AcetabulumR",
-    "FemurL", "FemurR",
-    "GreaterTrochanterL", "GreaterTrochanterR",
-    "IliumL", "IliumR",
-    "IschiumL", "IschiumR",
-    "LesserTrochanterL", "LesserTrochanterR",
-    "PelvicBrim",
-    "PubisL", "PubisR",
-    "Sacrum-Coccyx",
-    "TearDropL", "TearDropR"
-]
 
 
 def build_masks_from_coco(split_dir: Path):
@@ -340,8 +327,8 @@ def train(args):
 
 if __name__ == "__main__":
     p = argparse.ArgumentParser()
-    p.add_argument("--data-root", default=r"D:\bone\proximal_femur_analysis_master\data\raw\pelvis_xray.v5i.coco")
-    p.add_argument("--output-dir", default=r"D:\bone\proximal_femur_analysis_master\outputs")
+    p.add_argument("--data-root", default=str(DATA_PELVIS_V5))
+    p.add_argument("--output-dir", default=str(BASE_DIR / "proximal_femur_analysis_master" / "outputs"))
     p.add_argument("--epochs", type=int, default=100)
     p.add_argument("--batch-size", type=int, default=4)
     p.add_argument("--lr", type=float, default=3e-4)

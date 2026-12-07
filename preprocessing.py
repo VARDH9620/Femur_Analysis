@@ -21,15 +21,7 @@ from typing import Any, Dict, List, Optional, Tuple, Union
 import cv2
 import numpy as np
 
-
-QUALITY_CONFIG: Dict[str, float] = {
-    "sharpness_min_laplacian_var": 35.0,
-    "contrast_min_std": 25.0,
-    "overexposure_max_pct": 5.0,
-    "underexposure_max_pct": 35.0,
-    "implant_min_bone_area_ratio": 0.015,
-    "implant_min_img_area_ratio": 0.002,
-}
+from quality import QUALITY_CONFIG, evaluate_quality_gate
 
 
 def load_radiograph_input(
@@ -468,56 +460,6 @@ def apply_controlled_clahe(
     if content_mask is not None:
         enhanced[content_mask == 0] = 0
     return enhanced
-
-
-def evaluate_quality_gate(
-    img_u8: np.ndarray,
-    config: Optional[Dict[str, float]] = None,
-) -> Dict[str, Any]:
-    """
-    Compute sharpness (Laplacian variance), contrast (std dev), and exposure metrics
-    with PASS/WARN flags driven by ``QUALITY_CONFIG``.
-    """
-    cfg = {**QUALITY_CONFIG, **(config or {})}
-    sharpness = float(cv2.Laplacian(img_u8, cv2.CV_64F).var())
-    contrast = float(np.std(img_u8))
-    over_pct = float(np.count_nonzero(img_u8 >= 250) / max(1, img_u8.size) * 100.0)
-    under_pct = float(np.count_nonzero(img_u8 <= 5) / max(1, img_u8.size) * 100.0)
-
-    checks = {
-        "sharpness": "PASS" if sharpness >= cfg["sharpness_min_laplacian_var"] else "WARN",
-        "contrast": "PASS" if contrast >= cfg["contrast_min_std"] else "WARN",
-        "overexposure": "PASS" if over_pct <= cfg["overexposure_max_pct"] else "WARN",
-        "underexposure": "PASS" if under_pct <= cfg["underexposure_max_pct"] else "WARN",
-    }
-    warnings: List[str] = []
-    if checks["sharpness"] == "WARN":
-        warnings.append(
-            f"Low image sharpness (Laplacian var={sharpness:.1f} < {cfg['sharpness_min_laplacian_var']:.1f})."
-        )
-    if checks["contrast"] == "WARN":
-        warnings.append(
-            f"Low radiographic contrast (std={contrast:.1f} < {cfg['contrast_min_std']:.1f})."
-        )
-    if checks["overexposure"] == "WARN":
-        warnings.append(
-            f"Overexposure detected ({over_pct:.1f}% saturated pixels > {cfg['overexposure_max_pct']:.1f}%)."
-        )
-    if checks["underexposure"] == "WARN":
-        warnings.append(
-            f"Underexposure / excessive dark border ({under_pct:.1f}% dark pixels > {cfg['underexposure_max_pct']:.1f}%)."
-        )
-
-    return {
-        "sharpness_laplacian_var": round(sharpness, 2),
-        "contrast_std": round(contrast, 2),
-        "overexposure_pct": round(over_pct, 2),
-        "underexposure_pct": round(under_pct, 2),
-        "checks": checks,
-        "overall_status": "PASS" if not warnings else "WARN",
-        "warnings": warnings,
-        "thresholds": dict(cfg),
-    }
 
 
 def render_preprocessing_comparison(

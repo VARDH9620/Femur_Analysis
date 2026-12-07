@@ -6,35 +6,15 @@ Convert COCO polygon annotations in pelvis_xray dataset to:
 3. Color-Coded Ground Truth Overlay (_gtcolor.png)
 """
 
+import argparse
 import json
-import os
-import sys
 from pathlib import Path
 import cv2
 import numpy as np
 from tqdm import tqdm
 
-COLOR_PALETTE = {
-    0: (0, 0, 0),          # Background
-    1: (255, 69, 0),       # AcetabulumL - Red-Orange
-    2: (255, 140, 0),      # AcetabulumR - Dark Orange
-    3: (30, 144, 255),     # FemurL - Dodger Blue
-    4: (0, 191, 255),      # FemurR - Deep Sky Blue
-    5: (0, 255, 127),      # GreaterTrochanterL - Spring Green
-    6: (50, 205, 50),      # GreaterTrochanterR - Lime Green
-    7: (255, 215, 0),      # IliumL - Gold
-    8: (218, 165, 32),     # IliumR - Goldenrod
-    9: (138, 43, 226),     # IschiumL - Blue Violet
-    10: (148, 0, 211),     # IschiumR - Dark Violet
-    11: (255, 105, 180),   # LesserTrochanterL - Hot Pink
-    12: (255, 20, 147),    # LesserTrochanterR - Deep Pink
-    13: (0, 255, 255),     # PelvicBrim - Cyan
-    14: (60, 179, 113),    # PubisL - Medium Sea Green
-    15: (32, 178, 170),    # PubisR - Light Sea Green
-    16: (255, 0, 255),     # Sacrum-Coccyx - Magenta
-    17: (238, 130, 238),   # TearDropL - Violet
-    18: (216, 191, 216),   # TearDropR - Thistle
-}
+from classes import COLOR_PALETTE
+from config import DATA_PELVIS_V5
 
 def convert_split(dataset_dir: Path, split_name: str):
     split_dir = dataset_dir / split_name
@@ -115,7 +95,10 @@ def convert_split(dataset_dir: Path, split_name: str):
     return cat_map
 
 def main():
-    base_dir = Path(r"D:\bone\proximal_femur_analysis_master\data\raw\pelvis_xray.v1i.coco")
+    parser = argparse.ArgumentParser(description="Convert COCO annotations to segmentation masks.")
+    parser.add_argument("--data-root", type=Path, default=DATA_PELVIS_V5)
+    args = parser.parse_args()
+    base_dir = args.data_root
     if not base_dir.exists():
         print(f"Dataset path {base_dir} does not exist!")
         return

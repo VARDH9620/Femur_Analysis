@@ -17,11 +17,10 @@ import numpy as np
 import pandas as pd
 import torch
 
+from classes import CLASS_NAMES
+from config import MAX_INFER_IMAGE_SIDE
 from localisation import localise_proximal_femora
-from medical_engine import (
-    CLASS_NAMES,
-    evaluate_ai_qa_supervisor,
-)
+from medical_engine import evaluate_ai_qa_supervisor
 from preprocessing import convert_to_grayscale, load_radiograph_input, normalize_intensity, preprocess_pipeline
 from roi import extract_side_rois_and_measurements
 from segmentation import extract_femur_side_masks, segment_pelvis_with_confidence
@@ -33,16 +32,25 @@ SUPPORTED_EXTENSIONS = {".png", ".jpg", ".jpeg", ".bmp", ".tif", ".tiff", ".dcm"
 def _prepare_inference_gray(
     raw: np.ndarray,
     photometric_interpretation: Optional[str] = None,
+    max_side: int = MAX_INFER_IMAGE_SIDE,
 ) -> np.ndarray:
     """
     Convert any raw array (RGB/RGBA/16-bit/DICOM/MONOCHROME1) to uint8 grayscale
-    without double-applying CLAHE, preserving ``medical_engine.py``'s expected input domain.
+    without double-applying CLAHE, downscaling oversized uploads above ``max_side``.
     """
     is_mono1 = (photometric_interpretation or "").upper() == "MONOCHROME1"
     gray = convert_to_grayscale(raw, is_monochrome1=is_mono1)
-    if gray.dtype == np.uint8:
-        return gray
-    return normalize_intensity(gray, low_pct=0.5, high_pct=99.5)
+    if gray.dtype != np.uint8:
+        gray = normalize_intensity(gray, low_pct=0.5, high_pct=99.5)
+    h, w = gray.shape[:2]
+    if max_side > 0 and max(h, w) > max_side:
+        scale = max_side / float(max(h, w))
+        gray = cv2.resize(
+            gray,
+            (max(1, int(round(w * scale))), max(1, int(round(h * scale)))),
+            interpolation=cv2.INTER_AREA,
+        )
+    return gray
 
 
 def run_full_case_analysis(
@@ -192,10 +200,12 @@ def build_case_csv_rows(
     case_id: str,
     analysis: Dict[str, Any],
     reviewer_record: Optional[Dict[str, str]] = None,
+    include_owner_features: bool = False,
 ) -> List[Dict[str, Any]]:
     """
     Build one CSV row per side (Right, Left) containing measurements, confidences,
     warnings, and reviewer decision for ``case_id``.
+    When ``include_owner_features`` is False, NSA/CCD and DEXA fields are omitted.
     """
     prep_rep = analysis["preprocess"]["artefact_report"]
     qual = prep_rep["quality"]
@@ -215,7 +225,7 @@ def build_case_csv_rows(
         present = bool(s_roi.get("present", False))
         centroid = s_loc.get("centroid")
 
-        rows.append({
+        row: Dict[str, Any] = {
             "case_id": case_id,
             "side": side,
             "present": present,
@@ -256,7 +266,16 @@ def build_case_csv_rows(
             "reviewer_code": rev.get("reviewer", ""),
             "reviewer_comment": rev.get("comment", ""),
             "review_timestamp_utc": rev.get("timestamp_utc", ""),
-        })
+        }
+        if include_owner_features:
+            row.update({
+                "nsa_deg": s_roi.get("nsa_deg") if present else None,
+                "nsa_status": s_roi.get("nsa_status") if present else None,
+                "dexa_box_w_mm": s_roi.get("dexa_box_w_mm") if present else None,
+                "dexa_box_h_mm": s_roi.get("dexa_box_h_mm") if present else None,
+                "cortical_ratio": s_roi.get("cortical_ratio") if present else None,
+            })
+        rows.append(row)
     return rows
 
 
@@ -320,6 +339,7 @@ def process_batch_folder(
     reviewer_map: Optional[Dict[str, Dict[str, str]]] = None,
     save_roi_dir: Optional[Union[str, Path]] = None,
     max_files: Optional[int] = None,
+    include_owner_features: bool = False,
 ) -> pd.DataFrame:
     """
     Process all radiographs in ``folder_path`` and return one combined DataFrame
@@ -357,6 +377,10 @@ def process_batch_folder(
             symmetry_tolerance=symmetry_tolerance,
             save_roi_dir=roi_dir,
         )
-        all_rows.extend(build_case_csv_rows(cid, analysis, rev_map.get(cid)))
+        all_rows.extend(
+            build_case_csv_rows(
+                cid, analysis, rev_map.get(cid), include_owner_features=include_owner_features
+            )
+        )
 
     return pd.DataFrame(all_rows)

@@ -27,24 +27,23 @@ import numpy as np
 import torch
 from monai.networks.nets import UNet
 
+from classes import CLASS_NAMES
+from config import BINARY_CKPT, DATA_PELVIS_V5, EVAL_DIR, PELVIS_CKPT
 from localisation import compute_centroid_error, localise_proximal_femora
-from medical_engine import compute_segmentation_metrics, evaluate_ai_qa_supervisor, CLASS_NAMES
+from medical_engine import compute_segmentation_metrics, evaluate_ai_qa_supervisor
 from preprocessing import preprocess_pipeline, render_preprocessing_comparison
 from roi import extract_side_rois_and_measurements
 from segmentation import segment_baseline_threshold, segment_pelvis_with_confidence
 
 
-BASE_DIR = Path(__file__).resolve().parent
-MASTER_DIR = BASE_DIR / "proximal_femur_analysis_master"
-CKPT_DIR = MASTER_DIR / "outputs" / "checkpoints"
-DEFAULT_TEST_DIR = MASTER_DIR / "data" / "raw" / "pelvis_xray.v5i.coco" / "test"
-DEFAULT_OUT_DIR = BASE_DIR / "outputs" / "evaluation"
+DEFAULT_TEST_DIR = DATA_PELVIS_V5 / "test"
+DEFAULT_OUT_DIR = EVAL_DIR
 
 
 def load_checkpoints(device: torch.device) -> Tuple[Optional[torch.nn.Module], Optional[torch.nn.Module]]:
     """Load the pre-trained MONAI binary and 19-class U-Net checkpoints."""
-    bin_ckpt = CKPT_DIR / "best_bone_v2.pt"
-    pelvis_ckpt = CKPT_DIR / "best_pelvis_v2.pt"
+    bin_ckpt = BINARY_CKPT
+    pelvis_ckpt = PELVIS_CKPT
 
     bin_model = None
     if bin_ckpt.exists():

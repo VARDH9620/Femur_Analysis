@@ -23,13 +23,14 @@ from typing import Any, Dict, List, Optional, Tuple, Union
 import cv2
 import numpy as np
 
-from medical_engine import COLOR_PALETTE, compute_femur_orthopedic_morphometry
-
-
-RIGHT_ALL_CLASSES = (4, 6, 12)
-LEFT_ALL_CLASSES = (3, 5, 11)
-RIGHT_TROCH_CLASSES = (6, 12)
-LEFT_TROCH_CLASSES = (5, 11)
+from classes import (
+    COLOR_PALETTE,
+    LEFT_FEMUR_CLASSES as LEFT_ALL_CLASSES,
+    LEFT_TROCH_CLASSES,
+    RIGHT_FEMUR_CLASSES as RIGHT_ALL_CLASSES,
+    RIGHT_TROCH_CLASSES,
+)
+from medical_engine import compute_femur_orthopedic_morphometry
 
 
 def _clamp_box_xyxy(
@@ -41,22 +42,6 @@ def _clamp_box_xyxy(
     cx1 = max(cx0 + 1, min(int(x1), w))
     cy1 = max(cy0 + 1, min(int(y1), h))
     return cx0, cy0, cx1, cy1
-
-
-def _resolve_pixel_spacing(
-    pixel_spacing_mm: Union[float, str],
-    head_radius_px: Optional[float] = None,
-) -> float:
-    """Resolve physical pixel spacing in mm/px, supporting ``'auto'`` femoral head scaling."""
-    if isinstance(pixel_spacing_mm, str) and pixel_spacing_mm.lower() == "auto":
-        if head_radius_px is not None and head_radius_px > 0:
-            return 46.0 / (2.0 * max(10.0, float(head_radius_px)))
-        return 0.175
-    try:
-        val = float(pixel_spacing_mm)
-        return val if val > 0 else 0.175
-    except (TypeError, ValueError):
-        return 0.175
 
 
 def _extract_sub_roi(

@@ -5,32 +5,40 @@ __pycache__/
 *.so
 .Python
 *.bak
+.pytest_cache/
 
-# Virtual Environment
+# Virtual Environments
 venv/
 env/
 ENV/
+.venv_cpu/
 
-# Datasets
+# Local Archive & Legacy Subprojects
+_archive/
+femur_analysis/
+proximal_femur_analysis_master/
+
+# Local Datasets & Secrets
 data/
 */data/
+.streamlit/secrets.toml
 
-# Model Checkpoints (large binary weights)
+# Model Checkpoints (ignore large/legacy weights, keep models/*.pt for web deploy)
 *.pt
 *.pth
 *.bin
 *.onnx
-checkpoints/
-*/checkpoints/
+!models/*.pt
 
-# Generated Outputs & Test Runs
+# Private / Optional Owner Module (uncomment below if publishing to a public GitHub repo)
+# owner_features.py
+
+# Generated Outputs & Temp Runs
 outputs/
 */outputs/
-complete_bone_highlights/
-outputs_clean_triptych/
-preview_masks/
 *.tmp
 *.log
+*.pdf
 user_test_*.jpg
 user_test_*.png
 test_*.png

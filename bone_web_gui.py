@@ -4,15 +4,14 @@ Radiology AI Diagnostic Workstation - Streamlit Research Dashboard
 Automated Side-Specific Proximal-Femur Localisation, Segmentation, and ROI Extraction.
 
 Research visualization tool only. Does NOT perform osteoporosis diagnosis.
+Radiographs are processed in memory only; nothing is logged or stored on disk.
 """
 
-from __future__ import annotations
-
-import os
+import io
 import sys
 import tempfile
 from pathlib import Path
-from typing import Any, Dict, Tuple
+from typing import Any, Dict, Optional, Tuple
 
 import cv2
 import numpy as np
@@ -22,44 +21,37 @@ import torch
 
 sys.path.append(str(Path(__file__).resolve().parent))
 
+from classes import COLOR_PALETTE
+from config import (
+    BINARY_CKPT,
+    DATA_PELVIS_V5,
+    EVAL_DIR,
+    MAX_UPLOAD_MB,
+    PELVIS_CKPT,
+    RESEARCH_DISCLAIMER,
+    SAMPLE_IMAGES_DIR,
+)
 from generate_bone_report import generate_pdf_report
-from medical_engine import CLASS_NAMES, COLOR_PALETTE, generate_curtain_view
+from medical_engine import generate_curtain_view
 from pipeline_runner import (
     build_case_csv_rows,
-    load_reviewer_decisions,
     process_batch_folder,
     run_full_case_analysis,
-    save_reviewer_decision,
 )
 from segmentation import benchmark_segmentation_models
+
+try:
+    import owner_features
+except ImportError:
+    owner_features = None
 
 try:
     from monai.networks.nets import UNet
 except ImportError:
     UNet = None
 
-# Workspace-relative paths (works on D:\bone, E:\bone, etc.)
-BASE_DIR = Path(__file__).resolve().parent
-MASTER_DIR = BASE_DIR / "proximal_femur_analysis_master"
-CKPT_DIR = MASTER_DIR / "outputs" / "checkpoints"
-BINARY_CKPT = (
-    CKPT_DIR / "best_bone_v2.pt"
-    if (CKPT_DIR / "best_bone_v2.pt").exists()
-    else CKPT_DIR / "best_bone_model.pt"
-)
-PELVIS_CKPT = (
-    CKPT_DIR / "best_pelvis_v2.pt"
-    if (CKPT_DIR / "best_pelvis_v2.pt").exists()
-    else CKPT_DIR / "best_pelvis_model.pt"
-)
-DATA_PELVIS = MASTER_DIR / "data" / "raw" / "pelvis_xray.v5i.coco"
-if not DATA_PELVIS.exists():
-    DATA_PELVIS = MASTER_DIR / "data" / "raw" / "pelvis_xray.v1i.coco"
-DATA_RAW = MASTER_DIR / "data" / "raw"
-EVAL_DIR = BASE_DIR / "outputs" / "evaluation"
-REVIEW_LOG_PATH = BASE_DIR / "outputs" / "review_log.csv"
-ROI_EXPORT_DIR = BASE_DIR / "outputs" / "rois"
 
+ALLOWED_UPLOAD_EXTS = {".png", ".jpg", ".jpeg", ".bmp", ".tif", ".tiff", ".dcm"}
 
 st.set_page_config(
     page_title="Radiology AI Diagnostic Workstation",
@@ -98,7 +90,7 @@ st.markdown("""
 
 @st.cache_resource
 def load_models():
-    """Pre-load MONAI 2D U-Net checkpoints into GPU/CPU memory."""
+    """Pre-load MONAI 2D U-Net checkpoints (CPU-safe, uses CUDA when available locally)."""
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     bin_model = None
     if BINARY_CKPT.exists() and UNet is not None:
@@ -213,29 +205,41 @@ def _draw_artefact_overlay(enhanced_u8: np.ndarray, artefact_report: Dict[str, A
 
 
 bin_model, pelvis_model, device = load_models()
+is_cpu = device.type == "cpu"
 if "reviewer_decisions" not in st.session_state:
-    st.session_state["reviewer_decisions"] = load_reviewer_decisions(REVIEW_LOG_PATH)
+    st.session_state["reviewer_decisions"] = {}
 
-# Placeholder in sidebar for stage timings (populated after single-case inference)
+owner_unlocked = bool(
+    owner_features is not None and owner_features.is_owner_unlocked(st.session_state)
+)
+
+# ---------------- SIDEBAR ----------------
 with st.sidebar:
     st.markdown("### 🩻 Diagnostic Suite")
-    st.caption("Research Visualization Prototype — Not for Clinical Diagnosis")
+    st.caption(f"Compute: `{device.type.upper()}` | In-Memory Privacy Mode")
     st.divider()
 
-    app_mode = st.radio(
-        "Workflow Mode:",
-        ["Single Radiograph Analysis", "Batch Folder Processing"],
-        index=0,
-    )
+    mode_options = ["Single Radiograph Analysis"]
+    if DATA_PELVIS_V5.exists():
+        mode_options.append("Batch Folder Processing")
+    app_mode = st.radio("Workflow Mode:", mode_options, index=0)
 
     st.markdown("#### 1. Preprocessing (Objective 1)")
     clahe_clip = st.slider("CLAHE Clip Limit", min_value=1.0, max_value=4.0, value=2.0, step=0.25)
     use_bilateral = st.checkbox("Edge-Preserving Bilateral Denoise", value=True)
 
-    st.markdown("#### 2. Segmentation & Overlay")
+    st.markdown("#### 2. Segmentation & Tuning")
     confidence_th = st.slider("Cortical Sensitivity", min_value=0.20, max_value=0.80, value=0.45, step=0.05)
-    enable_ultra = st.checkbox("Dual-Engine Ultra Precision", value=True)
-    enable_tta = st.checkbox("Test-Time Augmentation (TTA)", value=True)
+    enable_ultra = st.checkbox(
+        "Full Dual-Engine Ultra Precision",
+        value=(not is_cpu),
+        help="Uses multi-scale [512, 640] + binary cortical gating. Lighter single-scale mode is default on CPU.",
+    )
+    enable_tta = st.checkbox(
+        "Test-Time Augmentation (Flip TTA)",
+        value=(not is_cpu),
+        help="Horizontal flip ensembling. Optional on CPU for faster turnaround.",
+    )
 
     st.markdown("#### 3. Calibration & Symmetry")
     calib_preset = st.selectbox(
@@ -264,63 +268,85 @@ with st.sidebar:
     sym_tol_lo = sym_col1.number_input("Symmetry Min", min_value=0.50, max_value=1.00, value=0.85, step=0.05)
     sym_tol_hi = sym_col2.number_input("Symmetry Max", min_value=1.00, max_value=1.50, value=1.15, step=0.05)
 
-    st.markdown("#### 4. Optional Research Features")
-    show_advanced_nsa = st.checkbox(
-        "Advanced Morphometry (Research-Only: NSA/CCD & DEXA Box)",
-        value=False,
-        help="Off by default. Displays experimental Neck-Shaft Angle (NSA/CCD) & DEXA neck box.",
-    )
-
     st.divider()
     timing_sidebar_slot = st.empty()
 
-    st.divider()
-    with st.expander("📊 Held-Out Test Split Benchmark (Dice & IoU)", expanded=False):
-        eval_csv = EVAL_DIR / "results.csv"
-        if eval_csv.exists():
-            df_eval = pd.read_csv(eval_csv)
-            if not df_eval.empty:
-                st.caption(f"Cached Evaluation ({len(df_eval)} test radiographs):")
-                if "unet_dice" in df_eval and df_eval["unet_dice"].notna().any():
-                    st.metric("U-Net Mean Dice / IoU", f"{df_eval['unet_dice'].mean():.4f} / {df_eval['unet_iou'].mean():.4f}")
-                st.metric("Baseline Mean Dice / IoU", f"{df_eval['baseline_dice'].mean():.4f} / {df_eval['baseline_iou'].mean():.4f}")
-                st.dataframe(df_eval.head(8), use_container_width=True, hide_index=True)
-        test_dir = DATA_PELVIS / "test"
-        if test_dir.exists() and st.button("Run U-Net vs Baseline Benchmark", use_container_width=True):
-            with st.spinner("Benchmarking U-Net vs Otsu baseline on held-out test split..."):
-                bench = benchmark_segmentation_models(
-                    test_dir=test_dir,
-                    bin_model=bin_model,
-                    pelvis_model=pelvis_model,
-                    device=device,
-                    output_dir=EVAL_DIR,
+    # Local-only held-out test split benchmark (only shown when dataset exists locally)
+    test_dir = DATA_PELVIS_V5 / "test"
+    if test_dir.exists():
+        st.divider()
+        with st.expander("📊 Held-Out Test Split Benchmark (Dice & IoU)", expanded=False):
+            eval_csv = EVAL_DIR / "results.csv"
+            if eval_csv.exists():
+                df_eval = pd.read_csv(eval_csv)
+                if not df_eval.empty:
+                    st.caption(f"Cached Evaluation ({len(df_eval)} test radiographs):")
+                    if "unet_dice" in df_eval and df_eval["unet_dice"].notna().any():
+                        st.metric("U-Net Mean Dice / IoU", f"{df_eval['unet_dice'].mean():.4f} / {df_eval['unet_iou'].mean():.4f}")
+                    st.metric("Baseline Mean Dice / IoU", f"{df_eval['baseline_dice'].mean():.4f} / {df_eval['baseline_iou'].mean():.4f}")
+                    st.dataframe(df_eval.head(8), use_container_width=True, hide_index=True)
+            if st.button("Run U-Net vs Baseline Benchmark", use_container_width=True):
+                with st.spinner("Benchmarking U-Net vs Otsu baseline..."):
+                    bench = benchmark_segmentation_models(
+                        test_dir=test_dir,
+                        bin_model=bin_model,
+                        pelvis_model=pelvis_model,
+                        device=device,
+                        output_dir=EVAL_DIR,
+                    )
+                st.success(
+                    f"U-Net Dice: **{bench['unet_mean_dice']:.4f}** (IoU {bench['unet_mean_iou']:.4f}, {bench['unet_mean_time_ms']:.0f} ms) | "
+                    f"Baseline Dice: **{bench['baseline_mean_dice']:.4f}** (IoU {bench['baseline_mean_iou']:.4f}, {bench['baseline_mean_time_ms']:.0f} ms)"
                 )
-            st.success(
-                f"U-Net Dice: **{bench['unet_mean_dice']:.4f}** (IoU {bench['unet_mean_iou']:.4f}, {bench['unet_mean_time_ms']:.0f} ms) | "
-                f"Baseline Dice: **{bench['baseline_mean_dice']:.4f}** (IoU {bench['baseline_mean_iou']:.4f}, {bench['baseline_mean_time_ms']:.0f} ms)"
-            )
-            st.image(bench["chart_path"], use_container_width=True)
+                st.image(bench["chart_path"], use_container_width=True)
+
+    # Neutral collapsed expander for owner-only features
+    if owner_features is not None:
+        st.divider()
+        with st.expander("Session", expanded=False):
+            if owner_unlocked:
+                st.caption("Extended session active.")
+                if st.button("Lock Session", use_container_width=True):
+                    owner_features.lock_owner_session(st.session_state)
+                    st.rerun()
+            else:
+                with st.form("owner_unlock_form", clear_on_submit=True):
+                    pw_input = st.text_input(
+                        "Key",
+                        type="password",
+                        label_visibility="collapsed",
+                        placeholder="Session key",
+                    )
+                    unlock_btn = st.form_submit_button("Verify", use_container_width=True)
+                if unlock_btn:
+                    secrets_map = None
+                    try:
+                        secrets_map = st.secrets
+                    except Exception:
+                        secrets_map = None
+                    ok, msg = owner_features.verify_owner_password(
+                        pw_input, st.session_state, secrets_mapping=secrets_map
+                    )
+                    if ok:
+                        st.rerun()
+                    else:
+                        st.warning(msg)
 
 
-# ---------------- HEADER & RESEARCH DISCLAIMER ----------------
+# ---------------- HEADER & RESEARCH/PRIVACY DISCLAIMER ----------------
 st.markdown('<div class="pacs-header">🩻 Radiology AI Diagnostic Workstation</div>', unsafe_allow_html=True)
 st.markdown(
     '<div class="pacs-subtitle">Automated Side-Specific Proximal-Femur Localisation, Segmentation, and ROI Extraction</div>',
     unsafe_allow_html=True,
 )
-st.info(
-    "**RESEARCH VISUALIZATION TOOL ONLY:** This prototype is intended strictly for research and educational "
-    "radiographic analysis. It does **NOT** perform osteoporosis diagnosis, BMD estimation, or clinical triage. "
-    "Physical units (`mm`, `cm²`) require verified pixel spacing."
-)
+st.info(f"**{RESEARCH_DISCLAIMER}**")
 
-# ---------------- BATCH FOLDER PROCESSING MODE ----------------
+# ---------------- BATCH FOLDER MODE (LOCAL ONLY) ----------------
 if app_mode == "Batch Folder Processing":
     st.subheader("📁 Batch Folder Processing")
-    default_folder = str(DATA_PELVIS / "test") if (DATA_PELVIS / "test").exists() else str(BASE_DIR)
+    default_folder = str(DATA_PELVIS_V5 / "test") if (DATA_PELVIS_V5 / "test").exists() else str(SAMPLE_IMAGES_DIR)
     folder_input = st.text_input("Folder path containing AP radiographs (PNG/JPG/BMP/DCM):", value=default_folder)
     max_batch = st.number_input("Max images to process (0 = all)", min_value=0, value=5, step=1)
-    save_batch_rois = st.checkbox("Save lossless Head/Neck/Trochanter ROI PNGs", value=True)
 
     if st.button("▶️ Run Batch Analysis", use_container_width=True):
         folder_p = Path(folder_input)
@@ -339,8 +365,9 @@ if app_mode == "Batch Folder Processing":
                     use_tta=enable_tta,
                     symmetry_tolerance=(sym_tol_lo, sym_tol_hi),
                     reviewer_map=st.session_state["reviewer_decisions"],
-                    save_roi_dir=(ROI_EXPORT_DIR / "batch") if save_batch_rois else None,
+                    save_roi_dir=None,
                     max_files=None if max_batch == 0 else int(max_batch),
+                    include_owner_features=owner_unlocked,
                 )
             st.success(f"Processed {df_batch['case_id'].nunique() if not df_batch.empty else 0} images ({len(df_batch)} side rows).")
             st.dataframe(df_batch, use_container_width=True, hide_index=True)
@@ -355,53 +382,83 @@ if app_mode == "Batch Folder Processing":
 
 
 # ---------------- SINGLE RADIOGRAPH INPUT ----------------
-source_mode = st.radio(
-    "Select Radiograph Input:",
-    ["📂 Upload Custom Patient X-Ray", "📋 Select Clinical Benchmark Case"],
-    horizontal=True,
-)
+input_choices = ["📂 Upload Custom Radiograph", "📋 Sample Radiographs (Demo)"]
+if (DATA_PELVIS_V5 / "test").exists() or (DATA_PELVIS_V5 / "valid").exists():
+    input_choices.append("🧪 Local Dataset Case (v5i)")
+
+source_mode = st.radio("Select Radiograph Input:", input_choices, horizontal=True)
 
 img_input: Any = None
 case_id = "Custom_Case"
-temp_upload_path: Optional[Path] = None
 
-if source_mode == "📂 Upload Custom Patient X-Ray":
+if source_mode == "📂 Upload Custom Radiograph":
     uploaded = st.file_uploader(
-        "Drop AP Pelvic or Hip Radiograph here (PNG, JPG, BMP, TIF, DICOM .dcm)",
+        f"Drop de-identified AP Hip/Pelvic Radiograph here (PNG, JPG, BMP, TIF, DICOM .dcm; max {MAX_UPLOAD_MB} MB)",
         type=["png", "jpg", "jpeg", "bmp", "tif", "tiff", "dcm"],
     )
     if uploaded is not None:
-        suffix = Path(uploaded.name).suffix.lower()
+        ext = Path(uploaded.name).suffix.lower()
+        raw_bytes = uploaded.getvalue()
+        size_mb = len(raw_bytes) / (1024.0 * 1024.0)
+        if ext not in ALLOWED_UPLOAD_EXTS:
+            st.error(f"Unsupported file format: {ext}")
+            st.stop()
+        if size_mb > MAX_UPLOAD_MB:
+            st.error(f"File exceeds {MAX_UPLOAD_MB} MB limit ({size_mb:.1f} MB).")
+            st.stop()
+
         case_id = Path(uploaded.name).stem
-        if suffix == ".dcm":
-            tmp_dir = Path(tempfile.gettempdir())
-            temp_upload_path = tmp_dir / f"bone_upload_{case_id}{suffix}"
-            temp_upload_path.write_bytes(uploaded.getbuffer())
-            img_input = temp_upload_path
+        if ext == ".dcm":
+            # Process DICOM in memory via temporary handle that is immediately removed
+            with tempfile.NamedTemporaryFile(suffix=".dcm", delete=True) as tmp_dcm:
+                tmp_dcm.write(raw_bytes)
+                tmp_dcm.flush()
+                from preprocessing import load_radiograph_input
+                arr_dcm, meta_dcm = load_radiograph_input(Path(tmp_dcm.name))
+                img_input = arr_dcm
+                if meta_dcm.get("photometric_interpretation") == "MONOCHROME1":
+                    from preprocessing import convert_to_grayscale
+                    img_input = convert_to_grayscale(arr_dcm, is_monochrome1=True)
         else:
-            file_bytes = np.asarray(bytearray(uploaded.read()), dtype=np.uint8)
-            img_input = cv2.imdecode(file_bytes, cv2.IMREAD_UNCHANGED)
+            # cv2.imdecode strips all EXIF/file metadata and decodes raw pixels in memory
+            file_bytes = np.frombuffer(raw_bytes, dtype=np.uint8)
+            decoded = cv2.imdecode(file_bytes, cv2.IMREAD_UNCHANGED)
+            if decoded is None:
+                st.error("Unable to decode uploaded radiograph image.")
+                st.stop()
+            img_input = decoded
+elif source_mode == "📋 Sample Radiographs (Demo)":
+    if SAMPLE_IMAGES_DIR.exists():
+        sample_files = sorted(
+            p for p in SAMPLE_IMAGES_DIR.iterdir()
+            if p.suffix.lower() in {".jpg", ".jpeg", ".png", ".bmp"}
+        )
+        if sample_files:
+            sel_sample = st.selectbox("Choose an anonymised sample radiograph:", [f.name for f in sample_files], index=0)
+            sel_path = SAMPLE_IMAGES_DIR / sel_sample
+            img_input = cv2.imread(str(sel_path), cv2.IMREAD_UNCHANGED)
+            case_id = sel_path.stem
 else:
-    benchmarks_dir = DATA_PELVIS / "test"
+    benchmarks_dir = DATA_PELVIS_V5 / "test"
     if not benchmarks_dir.exists():
-        benchmarks_dir = DATA_PELVIS / "valid"
+        benchmarks_dir = DATA_PELVIS_V5 / "valid"
     if benchmarks_dir.exists():
         cand_files = sorted(
             f for f in benchmarks_dir.iterdir()
             if f.suffix.lower() in {".jpg", ".png", ".bmp"} and "_gt" not in f.name and "_mask" not in f.name
         )
         if cand_files:
-            sel_case = st.selectbox("Choose a verified radiograph:", [f.name for f in cand_files], index=0)
+            sel_case = st.selectbox("Choose a local v5i radiograph:", [f.name for f in cand_files], index=0)
             sel_path = benchmarks_dir / sel_case
-            img_input = sel_path
+            img_input = cv2.imread(str(sel_path), cv2.IMREAD_UNCHANGED)
             case_id = sel_path.stem
 
 if img_input is None:
-    st.info("👆 Upload an AP hip/pelvis radiograph or select a benchmark case to start.")
+    st.info("👆 Upload a de-identified AP radiograph or pick a sample radiograph to begin.")
     st.stop()
 
-# ---------------- EXECUTE PIPELINE ----------------
-with st.spinner("Running Objective 1–3 pipeline (Preprocessing → Segmentation → Localisation → ROIs & QA)..."):
+# ---------------- EXECUTE PIPELINE IN MEMORY ----------------
+with st.spinner("Running Objective 1–3 pipeline in memory (Preprocessing → Segmentation → Localisation → ROIs & QA)..."):
     analysis = run_full_case_analysis(
         img_source=img_input,
         case_id=case_id,
@@ -415,10 +472,9 @@ with st.spinner("Running Objective 1–3 pipeline (Preprocessing → Segmentatio
         clahe_clip_limit=clahe_clip,
         use_bilateral=use_bilateral,
         symmetry_tolerance=(sym_tol_lo, sym_tol_hi),
-        save_roi_dir=ROI_EXPORT_DIR / case_id,
+        save_roi_dir=None,
     )
 
-# Populate sidebar processing time per stage
 with timing_sidebar_slot.container():
     st.markdown("#### ⏱️ Processing Time per Stage")
     t_ms = analysis["stage_timings_ms"]
@@ -455,7 +511,11 @@ stats = analysis["stats"]
 st.divider()
 st.subheader("1. Original AP Hip Radiograph")
 orig_disp_bgr = cv2.cvtColor(img_gray, cv2.COLOR_GRAY2BGR)
-st.image(cv2.cvtColor(orig_disp_bgr, cv2.COLOR_BGR2RGB), caption=f"Case: {case_id} ({img_gray.shape[1]} × {img_gray.shape[0]} px)", use_container_width=True)
+st.image(
+    cv2.cvtColor(orig_disp_bgr, cv2.COLOR_BGR2RGB),
+    caption=f"Case: {case_id} ({img_gray.shape[1]} × {img_gray.shape[0]} px) | Total time: {t_ms['total_ms']:.0f} ms",
+    use_container_width=True,
+)
 
 # 2. Preprocessed image (with optional artefact masks)
 st.divider()
@@ -507,7 +567,7 @@ elif vis_mode == "Solid Bone Mask Overlay":
 else:
     st.image(cv2.cvtColor(multi_overlay, cv2.COLOR_BGR2RGB), use_container_width=True)
 
-# 5. Separate left and right proximal-femur crops with tab/toggle for Head / Neck / Trochanter ROIs
+# 5. Separate left and right proximal-femur crops with Head / Neck / Trochanter ROI tabs
 st.divider()
 st.subheader("5. Side-Specific Proximal Femur Crops & Anatomical ROIs")
 roi_cols = st.columns(2)
@@ -542,11 +602,16 @@ for col, side, label in zip(
             st.image(cv2.cvtColor(tr_roi["overlay_bgr"], cv2.COLOR_BGR2RGB), use_container_width=True)
             st.caption(f"Trochanter bbox: `{tr_roi['bbox_xyxy']}` | Source: `{tr_roi['method']}`")
 
-        if show_advanced_nsa:
-            with st.expander(f"🔬 Advanced Morphometry (Research-Only): {side} NSA / CCD & DEXA Box", expanded=True):
+        # Owner-only features (completely absent when locked)
+        if owner_unlocked and owner_features is not None:
+            own_m = owner_features.extract_owner_metrics(s_roi)
+            with st.expander(f"🔐 Owner Diagnostics (Research-Only): {side} NSA / CCD & DEXA Box", expanded=True):
                 st.image(cv2.cvtColor(s_roi["morphometry_overlay_bgr"], cv2.COLOR_BGR2RGB), use_container_width=True)
-                st.metric("Neck-Shaft Angle (NSA / Research-Only)", f"{s_roi.get('nsa_deg', 0):.1f}°", s_roi.get("nsa_status", ""))
-                st.caption(f"DEXA Neck ROI Box: {s_roi.get('dexa_box_w_mm', 0):.1f} × {s_roi.get('dexa_box_h_mm', 0):.1f} mm")
+                st.metric("Neck-Shaft Angle (NSA / Research-Only)", f"{own_m.get('nsa_deg', 0):.1f}°", own_m.get("nsa_status", ""))
+                st.caption(
+                    f"DEXA Neck ROI Box: {own_m.get('dexa_box_w_mm', 0):.1f} × {own_m.get('dexa_box_h_mm', 0):.1f} mm | "
+                    f"Cortical Ratio: {own_m.get('cortical_ratio', 0.0):.2f}"
+                )
 
 # 6. Basic measurements table (px and mm, per side, plus symmetry)
 st.divider()
@@ -620,7 +685,7 @@ if not analysis["warnings"]:
         f"Contrast={q_info['contrast_std']:.1f}, Overexposure={q_info['overexposure_pct']:.2f}%."
     )
 
-# 9. Quality review block: 5-check AI QA verdict + reviewer decision control stored per image
+# 9. Quality review block: 5-check AI QA verdict + in-memory reviewer decision per image
 st.divider()
 st.subheader("9. Quality Review & Human Decision")
 if qa_results["status"] == "VERIFIED":
@@ -639,62 +704,67 @@ with st.form(key=f"review_form_{case_id}"):
     r_c1, r_c2 = st.columns([1, 2])
     with r_c1:
         rev_decision = st.selectbox("Reviewer Decision", decision_options, index=default_idx)
-        rev_code = st.text_input("Reviewer ID / Initials", value=existing_rev.get("reviewer", ""))
+        rev_code = st.text_input("Reviewer ID / Initials (no patient PHI)", value=existing_rev.get("reviewer", ""))
     with r_c2:
         rev_comment = st.text_area("Reviewer Comment", value=existing_rev.get("comment", ""))
-    submitted_rev = st.form_submit_button("💾 Save Reviewer Decision")
+    submitted_rev = st.form_submit_button("💾 Save Reviewer Decision (Session)")
 
 if submitted_rev:
-    saved_rec = save_reviewer_decision(
-        REVIEW_LOG_PATH, case_id=case_id, decision=rev_decision, comment=rev_comment, reviewer=rev_code
-    )
-    st.session_state["reviewer_decisions"][case_id] = saved_rec
-    st.success(f"Saved decision '{rev_decision}' for {case_id}.")
+    st.session_state["reviewer_decisions"][case_id] = {
+        "decision": rev_decision,
+        "reviewer": rev_code.strip(),
+        "comment": rev_comment.strip(),
+    }
+    st.success(f"Stored decision '{rev_decision}' for {case_id} in current session.")
 
 active_rev = st.session_state["reviewer_decisions"].get(
     case_id, {"decision": rev_decision, "reviewer": rev_code, "comment": rev_comment}
 )
 
-# 10. Downloads: Extended PDF report AND CSV (one row per image and side)
+# 10. Downloads: Extended PDF report AND CSV (in-memory BytesIO / temp context)
 st.divider()
 st.subheader("10. Downloads (PDF Report & CSV Export)")
 d1, d2 = st.columns(2)
 
 with d1:
-    tmp_pdf = tempfile.mktemp(suffix=".pdf")
-    generate_pdf_report(
-        output_pdf_path=tmp_pdf,
-        image_id=case_id,
-        orig_bgr=orig_bgr,
-        color_map_bgr=multi_overlay,
-        triptych_bgr=triptych_bgr,
-        class_stats=stats,
-        total_bone_pct=analysis["bone_pct"],
-        model_name="Radiology AI CAD Workstation",
-        qa_results=qa_results,
-        femur_rois=rois,
-        pixel_spacing_mm=pixel_spacing,
-        preprocessing_info=artefact_rep,
-        confidence_info=seg["confidence"],
-        roi_measurements=rois,
-        reviewer_decision=active_rev,
-        include_advanced_nsa=show_advanced_nsa,
-    )
-    with open(tmp_pdf, "rb") as f_pdf:
-        st.download_button(
-            label="📑 Download PDF Medical Report",
-            data=f_pdf.read(),
-            file_name=f"Radiology_Report_{case_id}.pdf",
-            mime="application/pdf",
-            use_container_width=True,
+    with tempfile.TemporaryDirectory() as tmp_dir:
+        pdf_path = str(Path(tmp_dir) / f"Radiology_Report_{case_id}.pdf")
+        generate_pdf_report(
+            output_pdf_path=pdf_path,
+            image_id=case_id,
+            orig_bgr=orig_bgr,
+            color_map_bgr=multi_overlay,
+            triptych_bgr=triptych_bgr,
+            class_stats=stats,
+            total_bone_pct=analysis["bone_pct"],
+            model_name="Radiology AI CAD Workstation",
+            qa_results=qa_results,
+            femur_rois=rois,
+            pixel_spacing_mm=pixel_spacing,
+            preprocessing_info=artefact_rep,
+            confidence_info=seg["confidence"],
+            roi_measurements=rois,
+            reviewer_decision=active_rev,
+            include_advanced_nsa=owner_unlocked,
         )
+        pdf_bytes = Path(pdf_path).read_bytes()
+
+    st.download_button(
+        label="📑 Download PDF Medical Report",
+        data=pdf_bytes,
+        file_name=f"Radiology_Report_{case_id}.pdf",
+        mime="application/pdf",
+        use_container_width=True,
+    )
 
 with d2:
-    csv_rows = build_case_csv_rows(case_id, analysis, reviewer_record=active_rev)
-    csv_bytes = pd.DataFrame(csv_rows).to_csv(index=False).encode("utf-8")
+    csv_rows = build_case_csv_rows(
+        case_id, analysis, reviewer_record=active_rev, include_owner_features=owner_unlocked
+    )
+    csv_buf = io.BytesIO(pd.DataFrame(csv_rows).to_csv(index=False).encode("utf-8"))
     st.download_button(
         label="📊 Download Measurements & Review CSV",
-        data=csv_bytes,
+        data=csv_buf.getvalue(),
         file_name=f"{case_id}_measurements_and_review.csv",
         mime="text/csv",
         use_container_width=True,

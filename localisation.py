@@ -6,9 +6,7 @@ Combines:
 1. Primary segmentation-driven localisation using multi-class pelvic predictions
    (classes 3/4 Femur, 5/6 GreaterTrochanter, 11/12 LesserTrochanter) and
    AP coordinate convention (patient RIGHT on image LEFT; patient LEFT on image RIGHT).
-2. Independent localisation cross-check: YOLOv8 bounding-box detector if weights
-   exist and ``ultralytics`` is available, otherwise an intensity/connected-component
-   anatomical fallback.
+2. Independent classical anatomical/intensity cross-check localiser.
 3. L/R border-marker verification against Objective 1 ``artefact_report`` with
    mismatch warnings.
 4. Graceful unilateral / missing-femur handling without crashing.
@@ -17,16 +15,12 @@ Combines:
 
 from __future__ import annotations
 
-from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 import cv2
 import numpy as np
 
-
-# Class groups from medical_engine.CLASS_NAMES
-RIGHT_FEMUR_CLASSES = (4, 6, 12)  # FemurR, GreaterTrochanterR, LesserTrochanterR
-LEFT_FEMUR_CLASSES = (3, 5, 11)   # FemurL, GreaterTrochanterL, LesserTrochanterL
+from classes import LEFT_FEMUR_CLASSES, RIGHT_FEMUR_CLASSES
 
 
 def _bbox_iou(box_a: Tuple[int, int, int, int], box_b: Tuple[int, int, int, int]) -> float:
@@ -118,50 +112,6 @@ def _extract_side_from_multimask(
     }
 
 
-def _detect_with_yolo(
-    img_gray: np.ndarray,
-    weights_path: Path,
-    conf_threshold: float = 0.25,
-) -> Optional[Dict[str, Optional[Dict[str, Any]]]]:
-    """Run YOLOv8 detection if ``ultralytics`` is installed and weights exist."""
-    if not weights_path.exists():
-        return None
-    try:
-        from ultralytics import YOLO  # type: ignore
-    except ImportError:
-        return None
-
-    model = YOLO(str(weights_path))
-    img_bgr = cv2.cvtColor(img_gray, cv2.COLOR_GRAY2BGR) if img_gray.ndim == 2 else img_gray
-    result = model.predict(img_bgr, conf=conf_threshold, verbose=False)[0]
-    out: Dict[str, Optional[Dict[str, Any]]] = {"Right": None, "Left": None}
-    if result.boxes is None or len(result.boxes) == 0:
-        return out
-
-    w = img_gray.shape[1]
-    for xyxy, conf, cls_id in zip(
-        result.boxes.xyxy.cpu().numpy(),
-        result.boxes.conf.cpu().numpy(),
-        result.boxes.cls.cpu().numpy().astype(int),
-    ):
-        x0, y0, x1, y1 = [int(round(v)) for v in xyxy]
-        cx = 0.5 * (x0 + x1)
-        cy = 0.5 * (y0 + y1)
-        side = "Right" if cx < w * 0.5 else "Left"
-        cand = {
-            "present": True,
-            "side": side,
-            "bbox": (x0, y0, x1, y1),
-            "bbox_xywh": (x0, y0, max(1, x1 - x0), max(1, y1 - y0)),
-            "centroid": (round(cx, 2), round(cy, 2)),
-            "confidence": round(float(conf), 4),
-            "method": "yolov8",
-        }
-        if out[side] is None or cand["confidence"] > out[side]["confidence"]:
-            out[side] = cand
-    return out
-
-
 def _detect_intensity_fallback(img_gray: np.ndarray) -> Dict[str, Optional[Dict[str, Any]]]:
     """
     Independent classical OpenCV anatomical/intensity fallback localiser.
@@ -229,16 +179,10 @@ def _detect_intensity_fallback(img_gray: np.ndarray) -> Dict[str, Optional[Dict[
 
 def localise_independent(
     img_gray: np.ndarray,
-    yolo_weights: Optional[Path] = None,
 ) -> Tuple[Dict[str, Optional[Dict[str, Any]]], str]:
     """
-    Run the independent localiser (YOLOv8 if weights exist, else classical intensity fallback).
+    Run the independent classical anatomical/intensity localiser.
     """
-    default_weights = Path(__file__).parent / "proximal_femur_analysis_master" / "outputs" / "checkpoints" / "best_detection.pt"
-    weights_path = Path(yolo_weights) if yolo_weights is not None else default_weights
-    yolo_res = _detect_with_yolo(img_gray, weights_path)
-    if yolo_res is not None:
-        return yolo_res, "yolov8"
     return _detect_intensity_fallback(img_gray), "intensity_fallback"
 
 
@@ -282,17 +226,16 @@ def localise_proximal_femora(
     img_gray: np.ndarray,
     multi_mask: Optional[np.ndarray] = None,
     artefact_report: Optional[Dict[str, Any]] = None,
-    yolo_weights: Optional[Path] = None,
 ) -> Dict[str, Any]:
     """
     Identify and separate Patient Left and Right proximal femora.
 
     Uses 19-class segmentation (classes 3/4, 5/6, 11/12) when ``multi_mask`` is
-    provided, cross-checked against an independent localiser (YOLOv8 or classical
-    intensity fallback). Handles unilateral or missing detections gracefully.
+    provided, cross-checked against an independent classical intensity localiser.
+    Handles unilateral or missing detections gracefully.
     """
     h, w = img_gray.shape[:2]
-    indep_res, indep_method = localise_independent(img_gray, yolo_weights=yolo_weights)
+    indep_res, indep_method = localise_independent(img_gray)
 
     warnings: List[str] = []
     sides: Dict[str, Dict[str, Any]] = {}

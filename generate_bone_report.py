@@ -8,12 +8,9 @@ Generates an official document summarizing:
 """
 
 import os
-import sys
 import tempfile
-import time
 from datetime import datetime
-from pathlib import Path
-from typing import Dict, List, Optional, Union
+from typing import Dict, Optional, Union
 
 import cv2
 import numpy as np
@@ -24,7 +21,6 @@ from reportlab.lib.units import inch
 from reportlab.platypus import (
     HRFlowable,
     Image as RLImage,
-    KeepTogether,
     Paragraph,
     SimpleDocTemplate,
     Spacer,
@@ -32,19 +28,7 @@ from reportlab.platypus import (
     TableStyle,
 )
 
-CLASS_NAMES = [
-    "Background",
-    "AcetabulumL", "AcetabulumR",
-    "FemurL", "FemurR",
-    "GreaterTrochanterL", "GreaterTrochanterR",
-    "IliumL", "IliumR",
-    "IschiumL", "IschiumR",
-    "LesserTrochanterL", "LesserTrochanterR",
-    "PelvicBrim",
-    "PubisL", "PubisR",
-    "Sacrum-Coccyx",
-    "TearDropL", "TearDropR"
-]
+from classes import CLASS_NAMES
 
 
 def generate_pdf_report(
@@ -421,66 +405,58 @@ def generate_pdf_report(
                 anat_caps.append(Paragraph("", cell_style))
         roi_table_rows.append(anat_caps)
 
-        # Row 2: Orthopedic Morphometry & NSA Angle
-        roi_table_rows.append([
-            Paragraph("<b>Patient Right Femur (Orthopedic CCD Angle & DEXA Box)</b>", cell_bold),
-            Paragraph("<b>Patient Left Femur (Orthopedic CCD Angle & DEXA Box)</b>", cell_bold)
-        ])
-        
-        morph_cells = []
-        for side in ["Right", "Left"]:
-            r_info = femur_rois.get(side, {})
-            morph_img = r_info.get("morphometry_overlay_bgr")
-            if r_info.get("present") and morph_img is not None:
-                tmp_morph = os.path.join(temp_dir, f"roi_morph_{side}.png")
-                cv2.imwrite(tmp_morph, morph_img)
-                mh, mw = morph_img.shape[:2]
-                disp_w = 2.4 * inch
-                disp_h = disp_w * (mh / float(mw))
-                if disp_h > 2.6 * inch:
-                    disp_h = 2.6 * inch
-                    disp_w = disp_h * (float(mw) / mh)
-                morph_cells.append(RLImage(tmp_morph, width=disp_w, height=disp_h))
-            else:
-                morph_cells.append(Paragraph(f"<i>{side} Femur Morphometry Not Visualized</i>", cell_style))
-        roi_table_rows.append(morph_cells)
+        # Row 2: Orthopedic Morphometry & NSA Angle (Owner-Unlocked Only)
+        if include_advanced_nsa:
+            roi_table_rows.append([
+                Paragraph("<b>Patient Right Femur (Orthopedic CCD Angle & DEXA Box)</b>", cell_bold),
+                Paragraph("<b>Patient Left Femur (Orthopedic CCD Angle & DEXA Box)</b>", cell_bold)
+            ])
 
-        # Captions for Morphometry Views (Dual Output: mm, cm & px)
-        morph_caps = []
-        for side in ["Right", "Left"]:
-            r_info = femur_rois.get(side, {})
-            if r_info.get("present") and r_info.get("nsa_deg") is not None:
-                nsa_val = r_info.get("nsa_deg", 0)
-                nsa_st = r_info.get("nsa_status", "N/A")
-                neck_w_px = r_info.get("neck_width_px", 0)
-                neck_w_mm = r_info.get("neck_width_mm")
-                if neck_w_mm is None or neck_w_mm == 0:
-                    neck_w_mm = neck_w_px * spacing
-                neck_w_cm = neck_w_mm / 10.0
+            morph_cells = []
+            for side in ["Right", "Left"]:
+                r_info = femur_rois.get(side, {})
+                morph_img = r_info.get("morphometry_overlay_bgr")
+                if r_info.get("present") and morph_img is not None:
+                    tmp_morph = os.path.join(temp_dir, f"roi_morph_{side}.png")
+                    cv2.imwrite(tmp_morph, morph_img)
+                    mh, mw = morph_img.shape[:2]
+                    disp_w = 2.4 * inch
+                    disp_h = disp_w * (mh / float(mw))
+                    if disp_h > 2.6 * inch:
+                        disp_h = 2.6 * inch
+                        disp_w = disp_h * (float(mw) / mh)
+                    morph_cells.append(RLImage(tmp_morph, width=disp_w, height=disp_h))
+                else:
+                    morph_cells.append(Paragraph(f"<i>{side} Femur Morphometry Not Visualized</i>", cell_style))
+            roi_table_rows.append(morph_cells)
 
-                head_r_px = r_info.get("head_radius_px", 0)
-                head_d_px = int(head_r_px * 2)
-                head_d_mm = r_info.get("head_diameter_mm")
-                if head_d_mm is None or head_d_mm == 0:
-                    head_d_mm = head_d_px * spacing
-                head_d_cm = head_d_mm / 10.0
-                head_r_mm = head_d_mm / 2.0
-                head_r_cm = head_r_mm / 10.0
+            morph_caps = []
+            for side in ["Right", "Left"]:
+                r_info = femur_rois.get(side, {})
+                if r_info.get("present") and r_info.get("nsa_deg") is not None:
+                    nsa_val = r_info.get("nsa_deg", 0)
+                    nsa_st = r_info.get("nsa_status", "N/A")
+                    neck_w_px = r_info.get("neck_width_px", 0)
+                    neck_w_mm = r_info.get("neck_width_mm") or (neck_w_px * spacing)
+                    neck_w_cm = neck_w_mm / 10.0
 
-                box_w_px = int(r_info.get("dexa_box_w_px", neck_w_px * 1.12))
-                box_h_px = int(r_info.get("dexa_box_h_px", neck_w_px * 0.65))
-                box_w_mm = r_info.get("dexa_box_w_mm")
-                box_h_mm = r_info.get("dexa_box_h_mm")
-                if box_w_mm is None or box_w_mm == 0:
-                    box_w_mm = box_w_px * spacing
-                    box_h_mm = box_h_px * spacing
-                box_w_cm = box_w_mm / 10.0
-                box_h_cm = box_h_mm / 10.0
+                    head_r_px = r_info.get("head_radius_px", 0)
+                    head_d_px = int(head_r_px * 2)
+                    head_d_mm = r_info.get("head_diameter_mm") or (head_d_px * spacing)
+                    head_d_cm = head_d_mm / 10.0
+                    head_r_mm = head_d_mm / 2.0
+                    head_r_cm = head_r_mm / 10.0
 
-                cwr = r_info.get("cortical_ratio", 0.82)
-                box_str = f"<br/>DEXA ROI Box: <b>{box_w_mm:.1f} × {box_h_mm:.1f} mm</b> ({box_w_cm:.2f} × {box_h_cm:.2f} cm | {box_w_px} × {box_h_px} px)"
+                    box_w_px = int(r_info.get("dexa_box_w_px", neck_w_px * 1.12))
+                    box_h_px = int(r_info.get("dexa_box_h_px", neck_w_px * 0.65))
+                    box_w_mm = r_info.get("dexa_box_w_mm") or (box_w_px * spacing)
+                    box_h_mm = r_info.get("dexa_box_h_mm") or (box_h_px * spacing)
+                    box_w_cm = box_w_mm / 10.0
+                    box_h_cm = box_h_mm / 10.0
 
-                if include_advanced_nsa:
+                    cwr = r_info.get("cortical_ratio", 0.82)
+                    box_str = f"<br/>DEXA ROI Box: <b>{box_w_mm:.1f} × {box_h_mm:.1f} mm</b> ({box_w_cm:.2f} × {box_h_cm:.2f} cm | {box_w_px} × {box_h_px} px)"
+
                     morph_caps.append(Paragraph(
                         f"<b>NSA (CCD Angle, Research-Only): {nsa_val:.1f}°</b> [{nsa_st}]<br/>"
                         f"Minimal Neck Width: <b>{neck_w_mm:.1f} mm</b> ({neck_w_cm:.2f} cm | {int(neck_w_px)} px) | CWR: <b>{cwr:.2f}</b><br/>"
@@ -488,24 +464,20 @@ def generate_pdf_report(
                         cell_style
                     ))
                 else:
-                    morph_caps.append(Paragraph(
-                        f"Minimal Neck Width: <b>{neck_w_mm:.1f} mm</b> ({neck_w_cm:.2f} cm | {int(neck_w_px)} px)<br/>"
-                        f"Femoral Head Ø: <b>{head_d_mm:.1f} mm</b> ({head_d_cm:.2f} cm | {head_d_px} px) [R: {head_r_mm:.1f} mm / {head_r_cm:.2f} cm / {int(head_r_px)} px]",
-                        cell_style
-                    ))
-            else:
-                morph_caps.append(Paragraph("", cell_style))
-        roi_table_rows.append(morph_caps)
+                    morph_caps.append(Paragraph("", cell_style))
+            roi_table_rows.append(morph_caps)
 
-        roi_table = Table(roi_table_rows, colWidths=[270, 270])
-        roi_table.setStyle(TableStyle([
+        tbl_styles = [
             ("ALIGN", (0, 0), (-1, -1), "CENTER"),
             ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
             ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#F1F5F9")),
-            ("BACKGROUND", (0, 3), (-1, 3), colors.HexColor("#F1F5F9")),
             ("GRID", (0, 0), (-1, -1), 0.5, colors.HexColor("#CBD5E0")),
             ("PADDING", (0, 0), (-1, -1), 4),
-        ]))
+        ]
+        if include_advanced_nsa:
+            tbl_styles.append(("BACKGROUND", (0, 3), (-1, 3), colors.HexColor("#F1F5F9")))
+        roi_table = Table(roi_table_rows, colWidths=[270, 270])
+        roi_table.setStyle(TableStyle(tbl_styles))
         story.append(roi_table)
         story.append(Spacer(1, 14))
 

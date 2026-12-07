@@ -35,25 +35,35 @@ An industry-grade, medical computer vision system for automated AP pelvis radiog
 ## 📁 Repository Structure
 
 ```text
-D:\bone\
-├── bone_web_gui.py                 # Primary PACS Streamlit Web CAD Workstation
-├── medical_engine.py               # Medical Computer Vision Engine (TTA, Edge-Snapping, ROIs, QA)
-├── generate_bone_report.py         # Official Clinical Diagnostic PDF Generator (ReportLab)
-├── train_industry.py               # Production Deep Learning Training Pipeline for N X-Rays
-├── convert_pelvis_coco.py          # COCO Polygon to 19-Class & Binary Mask Converter
-├── launch_gui.bat                  # 1-Click Windows Batch Launcher
-├── launch_gui.ps1                  # 1-Click PowerShell Workstation Launcher
-├── README.md                       # Master Documentation
-├── .gitignore                      # Git Ignore Configuration
-│
-├── proximal_femur_analysis_master\ # Core Workspace & Trained Weights
-│   ├── data\raw\                   # Pelvis X-Ray Datasets (v1 & v5 COCO splits)
-│   ├── outputs\checkpoints\        # Model Weights:
-│   │   ├── best_bone_v2.pt         # High-precision binary bone segmenter (Val Dice: 0.9784)
-│   │   └── best_pelvis_v2.pt       # 19-class anatomical recognizer (Val Mean Dice: 0.8564)
-│   └── ...
-│
-└── venv\                           # Isolated Python 3.13 Virtual Environment
+bone/
+├── bone_web_gui.py             # Streamlit Research Dashboard (single + batch + web-ready)
+├── medical_engine.py           # Core MONAI 2D U-Net inference, edge snapping & AI QA
+├── generate_bone_report.py     # High-resolution ReportLab PDF report generator
+├── pipeline_runner.py          # End-to-end stage orchestrator, CSV export & batch runner
+├── preprocessing.py            # Objective 1: Standardization, markers, implant flag, CLAHE
+├── localisation.py             # Objective 2: Side-specific L/R localisation & centroid error
+├── segmentation.py             # Objective 3: Dual-engine U-Net + softmax confidence & eval
+├── roi.py                      # Objective 3: Head/Neck/Trochanter ROIs & basic measurements
+├── baseline.py                 # Extracted classical Otsu/adaptive threshold baseline
+├── quality.py                  # Extracted image quality gate (sharpness, contrast, exposure)
+├── calibration.py              # Extracted DICOM/pixel spacing & Taubin circle-fit helpers
+├── owner_features.py           # Password-gated owner diagnostics (NSA/CCD & DEXA box)
+├── config.py                   # Relative pathlib paths & runtime settings
+├── classes.py                  # Single source of truth for 19-class taxonomy & colors
+├── evaluate.py                 # Held-out test split Dice/IoU, centroid error & timing eval
+├── train_industry.py           # MONAI 2D U-Net training script
+├── convert_pelvis_coco.py      # COCO polygon to binary & 19-class mask converter
+├── test_pdf_report.py          # End-to-end PDF verification script
+├── launch_gui.bat              # Windows 1-click launcher
+├── run_local.py                # Cross-platform Python launcher
+├── Dockerfile / .dockerignore  # Containerized CPU deployment (port 8501)
+├── runtime.txt / requirements.txt
+├── DEPLOY.md / cleanup_plan.md / cleanup_report.md
+├── .streamlit/config.toml      # Light theme, headless server, 25 MB upload limit
+├── models/                     # Web-deployable v2 checkpoints (best_bone_v2.pt, best_pelvis_v2.pt)
+├── sample_images/              # 4 anonymised demo radiographs for web mode
+├── tests/                      # pytest unit test suite (21 tests)
+└── proximal_femur_analysis_master/  # Local-only dataset (v5i) & preserved trained weights
 ```
 
 ---
@@ -61,16 +71,15 @@ D:\bone\
 ## 🚀 Quick Start Guide
 
 ### 1. Launch the Live Workstation
-Run the 1-click launcher in PowerShell:
+Run locally on Windows (`launch_gui.bat`) or cross-platform with Python:
 ```powershell
-.\launch_gui.ps1
+python run_local.py
 ```
-Or launch directly with Python:
+Or directly with Streamlit:
 ```powershell
-.\venv\Scripts\Activate.ps1
 streamlit run bone_web_gui.py --server.port 8501
 ```
-Open **`http://localhost:8501`** in your browser.
+Open **`http://localhost:8501`** in your browser. See [DEPLOY.md](DEPLOY.md) for Streamlit Community Cloud and Docker deployment.
 
 ---
 

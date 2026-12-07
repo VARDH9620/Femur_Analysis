@@ -55,9 +55,9 @@ def test_bilateral_localisation_and_ap_convention():
     assert "segmentation_unet" in res["Right"]["method"]
 
 
-def test_independent_fallback_localises_without_yolo_weights():
+def test_independent_fallback_localises_without_yolo():
     img, _ = _synthetic_bilateral_case(include_left=True)
-    ind, method = localise_independent(img, yolo_weights=Path("nonexistent_yolo.pt"))
+    ind, method = localise_independent(img)
     assert method == "intensity_fallback"
     assert ind["Right"] is not None
     assert ind["Left"] is not None

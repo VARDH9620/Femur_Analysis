@@ -1,15 +1,19 @@
+import tempfile
+from pathlib import Path
+
 import cv2
 import numpy as np
-from pathlib import Path
+
+from config import DATA_PELVIS_V5, SAMPLE_IMAGES_DIR
 from generate_bone_report import generate_pdf_report
 from medical_engine import extract_proximal_femur_rois
 
-# Load a test benchmark radiograph
-DATA_DIR = Path("D:/bone/proximal_femur_analysis_master/data/raw/pelvis_xray.v5i.coco/test")
+# Load a test benchmark radiograph (or fallback to sample_images)
+DATA_DIR = DATA_PELVIS_V5 / "test"
 if not DATA_DIR.exists():
-    DATA_DIR = Path("D:/bone/proximal_femur_analysis_master/data/raw/pelvis_xray.v1i.coco/test")
+    DATA_DIR = SAMPLE_IMAGES_DIR
 
-img_files = list(DATA_DIR.glob("*.jpg"))
+img_files = sorted(p for p in DATA_DIR.glob("*.jpg") if "_gt" not in p.name)
 img_path = str(img_files[0])
 print(f"Testing with radiograph: {img_path}")
 
@@ -42,7 +46,7 @@ class_stats = {
     "FemurL": {"pixel_count": int(np.count_nonzero(multi_mask == 3)), "area_cm2": 46.1, "pct": 12.6},
 }
 
-out_pdf = "D:/bone/test_highres_diagnostic_report.pdf"
+out_pdf = str(Path(tempfile.gettempdir()) / "test_highres_diagnostic_report.pdf")
 res_pdf = generate_pdf_report(
     output_pdf_path=out_pdf,
     image_id="TEST_CASE_01",
