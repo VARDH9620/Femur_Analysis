@@ -19,7 +19,7 @@ QUALITY_CONFIG: Dict[str, float] = {
     "contrast_min_std": 25.0,
     "overexposure_max_pct": 5.0,
     "underexposure_max_pct": 35.0,
-    "implant_min_bone_area_ratio": 0.015,
+    "implant_min_bone_area_ratio": 0.010,
     "implant_min_img_area_ratio": 0.002,
 }
 

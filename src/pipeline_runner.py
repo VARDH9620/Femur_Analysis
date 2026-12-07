@@ -21,7 +21,12 @@ from src.classes import CLASS_NAMES
 from src.config import MAX_INFER_IMAGE_SIDE
 from src.localisation import localise_proximal_femora
 from medical_engine import evaluate_ai_qa_supervisor
-from src.preprocessing import convert_to_grayscale, load_radiograph_input, normalize_intensity, preprocess_pipeline
+from src.preprocessing import (
+    load_radiograph_input,
+    normalize_intensity,
+    preprocess_pipeline,
+    strip_color_annotations,
+)
 from src.roi import extract_side_rois_and_measurements
 from src.segmentation import extract_femur_side_masks, segment_pelvis_with_confidence
 
@@ -36,10 +41,11 @@ def _prepare_inference_gray(
 ) -> np.ndarray:
     """
     Convert any raw array (RGB/RGBA/16-bit/DICOM/MONOCHROME1) to uint8 grayscale
-    without double-applying CLAHE, downscaling oversized uploads above ``max_side``.
+    (stripping thin pre-drawn RGB color annotations if present) without double-CLAHE,
+    downscaling oversized uploads above ``max_side``.
     """
     is_mono1 = (photometric_interpretation or "").upper() == "MONOCHROME1"
-    gray = convert_to_grayscale(raw, is_monochrome1=is_mono1)
+    gray, _, _ = strip_color_annotations(raw, is_monochrome1=is_mono1)
     if gray.dtype != np.uint8:
         gray = normalize_intensity(gray, low_pct=0.5, high_pct=99.5)
     h, w = gray.shape[:2]

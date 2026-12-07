@@ -26,12 +26,15 @@ from src.classes import COLOR_PALETTE, NUM_CLASSES
 from src.config import (
     BINARY_CKPT,
     DATA_PELVIS_V5,
+    DATA_XRAY_EXCEL,
+    DATA_XRAY_IMAGES_DIR,
     EVAL_DIR,
     MAX_UPLOAD_MB,
     PELVIS_CKPT,
     RESEARCH_DISCLAIMER,
     SAMPLE_IMAGES_DIR,
 )
+from src.dataset_xray import list_xray_dataset_images, load_xray_structural_metadata
 from evaluate import file_sha256, render_tp_fp_fn_overlay, run_evaluation
 from generate_bone_report import generate_pdf_report
 from medical_engine import generate_curtain_view, predict_bone_mask_industry
@@ -256,7 +259,7 @@ with st.sidebar:
     st.divider()
 
     mode_options = ["Single Radiograph Analysis"]
-    if DATA_PELVIS_V5.exists():
+    if DATA_PELVIS_V5.exists() or DATA_XRAY_IMAGES_DIR.exists():
         mode_options.append("Batch Folder Processing")
     app_mode = st.radio("Workflow Mode:", mode_options, index=0)
 
@@ -398,7 +401,11 @@ st.info(f"**{RESEARCH_DISCLAIMER}**")
 # ---------------- BATCH FOLDER MODE (LOCAL ONLY) ----------------
 if app_mode == "Batch Folder Processing":
     st.subheader("📁 Batch Folder Processing")
-    default_folder = str(DATA_PELVIS_V5 / "test") if (DATA_PELVIS_V5 / "test").exists() else str(SAMPLE_IMAGES_DIR)
+    default_folder = (
+        str(DATA_XRAY_IMAGES_DIR)
+        if DATA_XRAY_IMAGES_DIR.exists()
+        else (str(DATA_PELVIS_V5 / "test") if (DATA_PELVIS_V5 / "test").exists() else str(SAMPLE_IMAGES_DIR))
+    )
     folder_input = st.text_input("Folder path containing AP radiographs (PNG/JPG/BMP/DCM):", value=default_folder)
     max_batch = st.number_input("Max images to process (0 = all)", min_value=0, value=5, step=1)
 
@@ -437,6 +444,9 @@ if app_mode == "Batch Folder Processing":
 
 # ---------------- SINGLE RADIOGRAPH INPUT ----------------
 input_choices = ["📂 Upload Custom Radiograph", "📋 Sample Radiographs (Demo)"]
+xray_files = list_xray_dataset_images() if DATA_XRAY_IMAGES_DIR.exists() else []
+if xray_files:
+    input_choices.append("🩻 Local X-ray Dataset")
 if (DATA_PELVIS_V5 / "test").exists() or (DATA_PELVIS_V5 / "valid").exists():
     input_choices.append("🧪 Local Dataset Case (v5i)")
 
@@ -445,6 +455,7 @@ source_mode = st.radio("Select Radiograph Input:", input_choices, horizontal=Tru
 img_input: Any = None
 case_id = "Custom_Case"
 gt_image_path: Optional[Path] = None
+xray_ref_meta: Optional[Dict[str, Any]] = None
 
 if source_mode == "📂 Upload Custom Radiograph":
     uploaded = st.file_uploader(
@@ -493,6 +504,29 @@ elif source_mode == "📋 Sample Radiographs (Demo)":
             sel_path = SAMPLE_IMAGES_DIR / sel_sample
             img_input = cv2.imread(str(sel_path), cv2.IMREAD_UNCHANGED)
             case_id = sel_path.stem
+elif source_mode == "🩻 Local X-ray Dataset" and xray_files:
+    sel_xray = st.selectbox(
+        f"Choose an AP radiograph from local dataset ({len(xray_files)} images):",
+        [f.name for f in xray_files],
+        index=0,
+    )
+    sel_path = DATA_XRAY_IMAGES_DIR / sel_xray
+    img_input = cv2.imread(str(sel_path), cv2.IMREAD_UNCHANGED)
+    case_id = sel_path.stem
+    meta_map = load_xray_structural_metadata(DATA_XRAY_EXCEL)
+    xray_ref_meta = meta_map.get(sel_xray)
+    if xray_ref_meta:
+        flags = []
+        if xray_ref_meta["right_implant"]:
+            flags.append("Right Implant (ref)")
+        if xray_ref_meta["left_implant"]:
+            flags.append("Left Implant (ref)")
+        if xray_ref_meta["right_fracture"]:
+            flags.append("Right Fracture (ref)")
+        if xray_ref_meta["left_fracture"]:
+            flags.append("Left Fracture (ref)")
+        if flags:
+            st.caption(f"Dataset structural reference flags (non-diagnostic): `{', '.join(flags)}`")
 else:
     benchmarks_dir = DATA_PELVIS_V5 / "test"
     if not benchmarks_dir.exists():
@@ -581,7 +615,16 @@ if show_artefact_masks:
     prep_vis = _draw_artefact_overlay(prep["enhanced"], artefact_rep)
     st.image(cv2.cvtColor(prep_vis, cv2.COLOR_BGR2RGB), caption="Enhanced Image + Detected Artefact Masks", use_container_width=True)
 else:
-    st.image(prep["enhanced"], caption=f"Standardized & CLAHE-Enhanced (clipLimit={clahe_clip:.2f}, bilateral={use_bilateral})", clamp=True, use_container_width=True)
+    st.image(
+        prep["enhanced"],
+        caption=(
+            f"Standardized & CLAHE-Enhanced (clipLimit={clahe_clip:.2f}, bilateral={use_bilateral}"
+            + (", color overlays stripped" if artefact_rep.get("color_annotations_stripped") else "")
+            + ")"
+        ),
+        clamp=True,
+        use_container_width=True,
+    )
 
 # 3. Left and right femur masks
 st.divider()

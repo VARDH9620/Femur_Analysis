@@ -98,6 +98,42 @@ def load_radiograph_input(
     return arr, meta
 
 
+def strip_color_annotations(
+    img: np.ndarray,
+    is_monochrome1: bool = False,
+    chroma_threshold: int = 28,
+    max_color_fraction: float = 0.12,
+) -> Tuple[np.ndarray, np.ndarray, bool]:
+    """
+    Convert an image to 2D grayscale and inpaint thin localized colored overlays
+    (e.g., pre-drawn annotation boxes, contours, and text) if present.
+
+    Uniform or grayscale-only images are returned with an empty mask and
+    ``was_stripped=False`` without modifying any pixels.
+    """
+    gray = convert_to_grayscale(img, is_monochrome1=is_monochrome1)
+    h, w = gray.shape[:2]
+    empty_mask = np.zeros((h, w), dtype=np.uint8)
+
+    arr = np.asarray(img)
+    if arr.ndim != 3 or arr.shape[2] < 3 or arr.dtype != np.uint8:
+        return gray, empty_mask, False
+
+    bgr = arr[:, :, :3]
+    chroma_diff = np.max(bgr, axis=2).astype(np.int16) - np.min(bgr, axis=2).astype(np.int16)
+    color_mask = (chroma_diff > int(chroma_threshold)).astype(np.uint8) * 255
+    color_frac = float(np.count_nonzero(color_mask)) / max(1.0, float(color_mask.size))
+    if not (0.0 < color_frac < float(max_color_fraction)):
+        return gray, empty_mask, False
+
+    dilated = cv2.dilate(color_mask, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3, 3)), iterations=1)
+    gray_u8 = gray if gray.dtype == np.uint8 else normalize_intensity(gray, low_pct=0.5, high_pct=99.5)
+    inpainted = cv2.inpaint(gray_u8, dilated, inpaintRadius=3, flags=cv2.INPAINT_TELEA)
+    out = gray_u8.copy()
+    out[dilated > 0] = inpainted[dilated > 0]
+    return out, dilated, True
+
+
 def convert_to_grayscale(
     img: np.ndarray,
     is_monochrome1: bool = False,
@@ -229,7 +265,7 @@ def mask_border_markers(
     img_u8: np.ndarray,
     border_margin_ratio: float = 0.18,
     min_area_px: int = 16,
-    max_area_ratio: float = 0.015,
+    max_area_ratio: float = 0.004,
     intensity_quantile: float = 97.5,
     min_intensity: int = 215,
     inpaint_radius: int = 3,
@@ -400,8 +436,8 @@ def detect_metal_implant(
     bone_area = max(1.0, float(np.count_nonzero(bone_mask)))
 
     p998 = float(np.percentile(img_u8, 99.8))
-    # When a large implant saturates >0.2% of pixels, p998 hits 255; keep saturated >=252 threshold
-    sat_thresh = min(252.0, p998) if p998 >= 250.0 else max(240.0, p998)
+    # When a large implant saturates >0.2% of pixels, p998 hits 255; keep saturated >=250 threshold
+    sat_thresh = min(250.0, p998) if p998 >= 250.0 else max(240.0, p998)
 
     sat_mask = ((img_u8.astype(np.float32) >= sat_thresh) & bone_mask).astype(np.uint8) * 255
     k_imp = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
@@ -409,7 +445,7 @@ def detect_metal_implant(
 
     num_labels, labels, stats, _ = cv2.connectedComponentsWithStats(sat_mask, connectivity=8)
     clean_mask = np.zeros((h, w), dtype=np.uint8)
-    min_comp_px = max(25, int(min(bone_area * min_bone_area_ratio, img_area * min_img_area_ratio)))
+    min_comp_px = max(25, int(min(bone_area * 0.003, img_area * 0.0004)))
 
     for i in range(1, num_labels):
         if int(stats[i, cv2.CC_STAT_AREA]) >= min_comp_px:
@@ -539,7 +575,7 @@ def preprocess_pipeline(
     pi = load_meta.get("photometric_interpretation") or ""
     is_mono1 = pi.upper() == "MONOCHROME1"
 
-    gray = convert_to_grayscale(raw, is_monochrome1=is_mono1)
+    gray, color_mask, color_stripped = strip_color_annotations(raw, is_monochrome1=is_mono1)
     normalized = normalize_intensity(gray, low_pct=0.5, high_pct=99.5)
 
     orig_h, orig_w = normalized.shape[:2]
@@ -614,6 +650,8 @@ def preprocess_pipeline(
         "geometry": geometry,
         "border_cropped": bool(was_cropped),
         "crop_box": crop_box,
+        "color_annotations_stripped": bool(color_stripped),
+        "color_annotation_pixels": int(np.count_nonzero(color_mask)),
         "markers_detected": len(marker_records),
         "marker_boxes": marker_boxes_orig,
         "marker_records": marker_records,

@@ -20,6 +20,7 @@ from src.preprocessing import (
     normalize_intensity,
     preprocess_pipeline,
     render_preprocessing_comparison,
+    strip_color_annotations,
 )
 
 
@@ -137,3 +138,18 @@ def test_clahe_parameter_validation_and_quality_gate():
 
     comp = render_preprocessing_comparison(img, apply_controlled_clahe(img))
     assert comp.ndim == 3 and comp.shape[2] == 3
+
+
+def test_strip_color_annotations_removes_only_thin_chroma_overlays():
+    base = _make_synthetic_pelvis(240, 300)
+    bgr = np.stack([base, base, base], axis=-1)
+    # Draw thin green/blue annotation box and contour line
+    cv2.rectangle(bgr, (20, 20), (110, 140), (255, 0, 0), 2)
+    cv2.circle(bgr, (75, 75), 18, (0, 255, 0), 2)
+
+    cleaned, mask, stripped = strip_color_annotations(bgr)
+    assert stripped is True
+    assert cleaned.shape == base.shape
+    assert np.any(mask > 0)
+    # Pixels outside the dilated chroma mask remain identical to grayscale base
+    assert np.array_equal(cleaned[mask == 0], base[mask == 0])

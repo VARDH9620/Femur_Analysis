@@ -18,6 +18,9 @@ LEGACY_CHECKPOINTS_DIR: Path = (
 DATA_PELVIS_V5: Path = (
     BASE_DIR / "proximal_femur_analysis_master" / "data" / "raw" / "pelvis_xray.v5i.coco"
 )
+DATA_XRAY_DIR: Path = BASE_DIR / "dataset" / "X-ray"
+DATA_XRAY_IMAGES_DIR: Path = DATA_XRAY_DIR / "Xray_Images"
+DATA_XRAY_EXCEL: Path = DATA_XRAY_DIR / "Xray.xlsx"
 SAMPLE_IMAGES_DIR: Path = BASE_DIR / "sample_images"
 OUTPUTS_DIR: Path = BASE_DIR / "outputs"
 EVAL_DIR: Path = OUTPUTS_DIR / "evaluation"

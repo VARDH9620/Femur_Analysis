@@ -20,6 +20,7 @@ proximal_femur_analysis_master/
 
 # Local Datasets & Secrets
 data/
+dataset/
 */data/
 .streamlit/secrets.toml
 
