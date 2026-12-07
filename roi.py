@@ -200,10 +200,18 @@ def extract_side_rois_and_measurements(
         has_bone = crop_bin > 0
         if np.any(has_bone):
             crop_overlay[has_bone] = cv2.addWeighted(crop_bgr[has_bone], 0.60, color_layer[has_bone], 0.40, 0)
-        cnts, _ = cv2.findContours(crop_bin, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
-        cv2.drawContours(crop_overlay, cnts, -1, (0, 255, 0), 2)
+        # Fill any internal mask holes so cortical morphometry & neck caliper never hit interior voids
+        cnts_all, hier_all = cv2.findContours(crop_bin, cv2.RETR_CCOMP, cv2.CHAIN_APPROX_SIMPLE)
+        if hier_all is not None:
+            filled_bin = np.zeros_like(crop_bin)
+            for cnt_a, h_a in zip(cnts_all, hier_all[0]):
+                if h_a[3] == -1:
+                    cv2.drawContours(filled_bin, [cnt_a], -1, 1, -1)
+            crop_bin = filled_bin
 
         # Basic perimeter & area measurements on the whole proximal femur mask
+        cnts, _ = cv2.findContours(crop_bin, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+        cv2.drawContours(crop_overlay, cnts, -1, (0, 255, 0), 2)
         femur_area_px = int(np.count_nonzero(crop_bin))
         if cnts:
             largest_cnt = max(cnts, key=cv2.contourArea)
@@ -221,7 +229,10 @@ def extract_side_rois_and_measurements(
         head_d_px = 2.0 * head_r_px
         head_d_mm = float(morph["head_diameter_mm"])
         neck_w_px = float(morph["neck_width_px"])
-        neck_w_mm = float(morph["neck_width_mm"])
+        # Guard against thin rim/boundary caliper hits (< 35% of femoral head diameter)
+        if neck_w_px < 0.35 * head_d_px:
+            neck_w_px = float(head_r_px * 1.10)
+        neck_w_mm = neck_w_px * eff_spacing
         femur_area_cm2 = femur_area_px * (eff_spacing / 10.0) ** 2
         perimeter_mm = perimeter_px * eff_spacing
         eq_diam_mm = eq_diam_px * eff_spacing

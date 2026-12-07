@@ -191,6 +191,7 @@ def segment_pelvis_with_confidence(
         bone_mask = refine_mask_with_edges(bone_mask.astype(np.float32) / 255.0, img_gray, threshold=confidence_th)
         prob_for_conf = p_full
 
+    multi_mask = repair_proximal_femur_mask(multi_mask, bone_mask)
     conf_dict = {
         "Right": compute_side_segmentation_confidence(multi_mask, prob_for_conf, "Right"),
         "Left": compute_side_segmentation_confidence(multi_mask, prob_for_conf, "Left"),
@@ -202,6 +203,46 @@ def segment_pelvis_with_confidence(
         "prob_multi": prob_for_conf,
         "confidence": conf_dict,
     }
+
+
+def repair_proximal_femur_mask(
+    multi_mask: np.ndarray,
+    bone_mask: Optional[np.ndarray] = None,
+) -> np.ndarray:
+    """
+    Repair internal holes and intertrochanteric clefts inside each proximal femur
+    (e.g. when Ilium is mispredicted inside the femur-trochanter junction) while
+    staying strictly within the cortical bone mask and preserving Acetabulum (1/2).
+    """
+    h, w = multi_mask.shape[:2]
+    repaired = multi_mask.copy()
+    bone_bin = (bone_mask > 0).astype(np.uint8) if bone_mask is not None else np.ones((h, w), dtype=np.uint8)
+
+    k_sz = max(7, int(min(h, w) * 0.022) | 1)
+    k_close = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k_sz, k_sz))
+
+    configs = [
+        (4, RIGHT_FEMUR_CLASSES, 0, int(w * 0.58)),
+        (3, LEFT_FEMUR_CLASSES, int(w * 0.42), w),
+    ]
+    for femur_id, cids, min_x, max_x in configs:
+        hemi = np.isin(repaired, cids).astype(np.uint8)
+        hemi[:, :min_x] = 0
+        hemi[:, max_x:] = 0
+        if not np.any(hemi):
+            continue
+
+        closed = cv2.morphologyEx(hemi, cv2.MORPH_CLOSE, k_close)
+        cnts, hier = cv2.findContours(closed, cv2.RETR_CCOMP, cv2.CHAIN_APPROX_SIMPLE)
+        filled = np.zeros_like(closed)
+        if hier is not None:
+            for c, h_i in zip(cnts, hier[0]):
+                if h_i[3] == -1:
+                    cv2.drawContours(filled, [c], -1, 1, -1)
+
+        added = (filled == 1) & (hemi == 0) & (bone_bin == 1) & (~np.isin(repaired, [1, 2]))
+        repaired[added] = femur_id
+    return repaired
 
 
 def extract_femur_side_masks(multi_mask: np.ndarray) -> Dict[str, np.ndarray]:

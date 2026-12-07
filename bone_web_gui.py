@@ -232,8 +232,8 @@ with st.sidebar:
     confidence_th = st.slider("Cortical Sensitivity", min_value=0.20, max_value=0.80, value=0.45, step=0.05)
     enable_ultra = st.checkbox(
         "Full Dual-Engine Ultra Precision",
-        value=(not is_cpu),
-        help="Uses multi-scale [512, 640] + binary cortical gating. Lighter single-scale mode is default on CPU.",
+        value=True,
+        help="Fuses binary cortical bone anchor with 19-class segmentation for sharper margins.",
     )
     enable_tta = st.checkbox(
         "Test-Time Augmentation (Flip TTA)",

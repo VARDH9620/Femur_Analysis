@@ -27,8 +27,8 @@ COLOR_PALETTE: Dict[int, Tuple[int, int, int]] = {
     0: (0, 0, 0),          # Background
     1: (255, 69, 0),       # AcetabulumL - Red-Orange
     2: (255, 140, 0),      # AcetabulumR - Dark Orange
-    3: (30, 144, 255),     # FemurL - Dodger Blue
-    4: (0, 191, 255),      # FemurR - Deep Sky Blue
+    3: (255, 144, 30),     # FemurL - Dodger Blue (BGR)
+    4: (255, 191, 0),      # FemurR - Deep Sky Blue (BGR)
     5: (0, 255, 127),      # GreaterTrochanterL - Spring Green
     6: (50, 205, 50),      # GreaterTrochanterR - Lime Green
     7: (255, 215, 0),      # IliumL - Gold
