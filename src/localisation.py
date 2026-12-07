@@ -38,6 +38,32 @@ def _bbox_iou(box_a: Tuple[int, int, int, int], box_b: Tuple[int, int, int, int]
     return inter / union if union > 0 else 0.0
 
 
+def expand_femur_box_mask_with_acetabulum(
+    local_mask: np.ndarray,
+    multi_mask: np.ndarray,
+    acet_id: int,
+    min_x: int,
+    max_x: int,
+) -> np.ndarray:
+    """
+    Expand a side femur mask for bounding-box framing to include adjacent
+    ipsilateral acetabulum components (preserving the superomedial femoral head dome).
+    """
+    h, w = local_mask.shape[:2]
+    box_mask = local_mask.copy()
+    acet_hemi = (multi_mask == acet_id).astype(np.uint8)
+    acet_hemi[:, :min_x] = 0
+    acet_hemi[:, max_x:] = 0
+    if np.any(acet_hemi):
+        k_adj = max(5, int(min(h, w) * 0.01) | 1)
+        near_femur = cv2.dilate(local_mask, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k_adj, k_adj))) > 0
+        n_a, a_lbl, _, _ = cv2.connectedComponentsWithStats(acet_hemi, connectivity=8)
+        for i in range(1, n_a):
+            if np.any((a_lbl == i) & near_femur):
+                box_mask[a_lbl == i] = 1
+    return box_mask
+
+
 def _extract_side_from_multimask(
     multi_mask: np.ndarray,
     side: str,
@@ -89,10 +115,27 @@ def _extract_side_from_multimask(
     if ys.size == 0:
         return None
 
-    x0, y0 = int(xs.min()), int(ys.min())
-    x1, y1 = int(xs.max()) + 1, int(ys.max()) + 1
     cx, cy = float(xs.mean()), float(ys.mean())
     area_px = int(ys.size)
+
+    # Include adjacent ipsilateral Acetabulum (2=Right, 1=Left) in the bounding box so
+    # the superomedial articular dome of the femoral head inside the hip socket is not clipped.
+    acet_id = 2 if side == "Right" else 1
+    box_mask = expand_femur_box_mask_with_acetabulum(local_mask, multi_mask, acet_id, min_x, max_x)
+
+    bys, bxs = np.nonzero(box_mask)
+    bx0, by0 = int(bxs.min()), int(bys.min())
+    bx1, by1 = int(bxs.max()) + 1, int(bys.max()) + 1
+    pad_x = max(6, int((bx1 - bx0) * 0.08))
+    pad_y = max(6, int((by1 - by0) * 0.08))
+    hemi_lo = 0 if side == "Right" else int(w * 0.42)
+    hemi_hi = int(w * 0.58) if side == "Right" else w
+    x0 = max(hemi_lo, bx0 - pad_x)
+    y0 = max(0, by0 - pad_y)
+    x1 = min(hemi_hi, bx1 + pad_x)
+    y1 = min(h, by1 + pad_y)
+    if x1 <= x0:
+        x0, x1 = bx0, bx1
 
     # Confidence heuristic based on anatomical completeness (femur + trochanters) & size
     has_femur = bool(np.any((multi_mask[y0:y1, x0:x1] == class_ids[0]) & (local_mask[y0:y1, x0:x1] > 0)))
@@ -174,6 +217,55 @@ def _detect_intensity_fallback(img_gray: np.ndarray) -> Dict[str, Optional[Dict[
             "confidence": round(float(conf), 4),
             "method": "intensity_fallback",
         }
+
+    # On full AP pelvis radiographs, global Otsu often bridges Left+Right across the pelvic ring
+    # into one midline component. Fall back to per-hemisphere sub-iliac CLAHE+Otsu for any missing side.
+    if out["Right"] is None or out["Left"] is None:
+        clahe_g = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8)).apply(gray)
+        blur_c = cv2.GaussianBlur(clahe_g, (5, 5), 0)
+        y_top = int(h * 0.35)
+        hemi_bounds = (("Right", 0, int(w * 0.47)), ("Left", int(w * 0.53), w))
+        for side, hx0, hx1 in hemi_bounds:
+            if out[side] is not None or hx1 <= hx0 or y_top >= h:
+                continue
+            roi = blur_c[y_top:, hx0:hx1]
+            if roi.size == 0 or float(np.std(roi)) < 1e-3:
+                continue
+            thr_h, _ = cv2.threshold(roi, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
+            bw_h = cv2.morphologyEx((roi > thr_h).astype(np.uint8), cv2.MORPH_OPEN, kernel)
+            nc_h, _, st_h, ct_h = cv2.connectedComponentsWithStats(bw_h, connectivity=8)
+            h_cands = []
+            for i in range(1, nc_h):
+                area_h = float(st_h[i, cv2.CC_STAT_AREA])
+                if area_h < 0.003 * img_area:
+                    continue
+                bh_h = int(st_h[i, cv2.CC_STAT_HEIGHT])
+                if bh_h < 0.16 * h:
+                    continue
+                bx_h = int(st_h[i, cv2.CC_STAT_LEFT]) + hx0
+                by_h = int(st_h[i, cv2.CC_STAT_TOP]) + y_top
+                bw_val = int(st_h[i, cv2.CC_STAT_WIDTH])
+                cx_h = float(ct_h[i][0]) + hx0
+                cy_h = float(ct_h[i][1]) + y_top
+                h_cands.append({
+                    "bbox": (bx_h, by_h, bx_h + bw_val, by_h + bh_h),
+                    "bbox_xywh": (bx_h, by_h, bw_val, bh_h),
+                    "centroid": (round(cx_h, 2), round(cy_h, 2)),
+                    "area": area_h,
+                })
+            if h_cands:
+                best = max(h_cands, key=lambda c: c["area"])
+                conf = min(0.95, 0.50 + best["area"] / img_area * 2.0)
+                out[side] = {
+                    "present": True,
+                    "side": side,
+                    "bbox": best["bbox"],
+                    "bbox_xywh": best["bbox_xywh"],
+                    "centroid": best["centroid"],
+                    "area_px": int(best["area"]),
+                    "confidence": round(float(conf), 4),
+                    "method": "intensity_fallback",
+                }
     return out
 
 

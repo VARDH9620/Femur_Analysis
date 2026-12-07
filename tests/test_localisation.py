@@ -93,3 +93,20 @@ def test_centroid_error_against_gtmask19():
     err = compute_centroid_error(res, mask19, pixel_spacing_mm=0.175)
     assert err["mean_error_px"] == 0.0
     assert err["mean_error_mm"] == 0.0
+
+
+def test_bbox_covers_adjacent_acetabulum_and_bridged_pelvis_fallback():
+    img, mask19 = _synthetic_bilateral_case(include_left=True)
+    # Add ipsilateral acetabulum caps extending medially/superiorly beyond Femur head
+    cv2.circle(mask19, (152, 138), 22, 2, -1)   # Right acetabulum
+    cv2.circle(mask19, (348, 138), 22, 1, -1)   # Left acetabulum
+    # Bridge the upper pelvis in intensity image so global Otsu sees one connected pelvis
+    cv2.rectangle(img, (120, 90), (380, 165), 185, -1)
+
+    res = localise_proximal_femora(img, multi_mask=mask19)
+    rx0, ry0, rx1, _ = res["Right"]["bbox"]
+    lx0, ly0, lx1, _ = res["Left"]["bbox"]
+    assert rx1 >= 174 and ry0 <= 116
+    assert lx0 <= 326 and ly0 <= 116
+    assert res["Right"]["cross_check"]["independent_present"] is True
+    assert res["Left"]["cross_check"]["independent_present"] is True

@@ -22,6 +22,7 @@ from src.classes import (
     RIGHT_FEMUR_CLASSES as RIGHT_ALL_CLASSES,
     RIGHT_TROCH_CLASSES,
 )
+from src.localisation import expand_femur_box_mask_with_acetabulum
 
 
 def _clamp_box_xyxy(
@@ -389,7 +390,12 @@ def extract_side_rois_and_measurements(
             side_warnings.append(msg)
             warnings.append(msg)
 
-        bx, by, bw, bh = cv2.boundingRect(local_mask)
+        # Expand ROI framing to cover adjacent ipsilateral Acetabulum so head/joint isn't cropped at edge
+        crop_box_mask = expand_femur_box_mask_with_acetabulum(
+            local_mask, multi_mask, acet_id, int(w * min_xr), int(w * max_xr)
+        )
+
+        bx, by, bw, bh = cv2.boundingRect(crop_box_mask)
         pad_x = int(bw * padding_ratio)
         pad_y = int(bh * padding_ratio)
         x0, y0, x1, y1 = _clamp_box_xyxy(bx - pad_x, by - pad_y, bx + bw + pad_x, by + bh + pad_y, w, h)
