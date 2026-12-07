@@ -21,7 +21,7 @@ from typing import Any, Dict, List, Optional, Tuple, Union
 import cv2
 import numpy as np
 
-from quality import QUALITY_CONFIG, evaluate_quality_gate
+from src.quality import QUALITY_CONFIG, evaluate_quality_gate
 
 
 def load_radiograph_input(

@@ -17,13 +17,13 @@ import numpy as np
 import pandas as pd
 import torch
 
-from classes import CLASS_NAMES
-from config import MAX_INFER_IMAGE_SIDE
-from localisation import localise_proximal_femora
+from src.classes import CLASS_NAMES
+from src.config import MAX_INFER_IMAGE_SIDE
+from src.localisation import localise_proximal_femora
 from medical_engine import evaluate_ai_qa_supervisor
-from preprocessing import convert_to_grayscale, load_radiograph_input, normalize_intensity, preprocess_pipeline
-from roi import extract_side_rois_and_measurements
-from segmentation import extract_femur_side_masks, segment_pelvis_with_confidence
+from src.preprocessing import convert_to_grayscale, load_radiograph_input, normalize_intensity, preprocess_pipeline
+from src.roi import extract_side_rois_and_measurements
+from src.segmentation import extract_femur_side_masks, segment_pelvis_with_confidence
 
 
 SUPPORTED_EXTENSIONS = {".png", ".jpg", ".jpeg", ".bmp", ".tif", ".tiff", ".dcm"}

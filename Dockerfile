@@ -17,11 +17,14 @@ RUN pip install --upgrade pip && \
     pip install torch==2.6.0 --index-url https://download.pytorch.org/whl/cpu && \
     pip install -r requirements.txt
 
-# Copy application code, config, models, and sample images
+# Copy application code, packages, config, models, and sample images
 COPY *.py ./
+COPY src/ ./src/
+COPY scripts/ ./scripts/
 COPY .streamlit/ ./.streamlit/
 COPY models/ ./models/
 COPY sample_images/ ./sample_images/
+COPY outputs/evaluation/ ./outputs/evaluation/
 COPY tests/ ./tests/
 
 EXPOSE 8501

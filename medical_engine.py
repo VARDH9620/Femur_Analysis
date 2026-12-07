@@ -11,7 +11,7 @@ import numpy as np
 import torch
 import torch.nn.functional as F
 
-from classes import BILATERAL_SWAP_MAP, CLASS_NAMES, COLOR_PALETTE
+from src.classes import BILATERAL_SWAP_MAP, CLASS_NAMES, COLOR_PALETTE
 
 try:
     from monai.networks.nets import UNet

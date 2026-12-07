@@ -8,8 +8,8 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from roi import extract_side_rois_and_measurements
-from segmentation import (
+from src.roi import extract_side_rois_and_measurements
+from src.segmentation import (
     compute_side_segmentation_confidence,
     extract_femur_side_masks,
     segment_baseline_threshold,

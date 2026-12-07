@@ -30,9 +30,9 @@ import torch
 import torch.nn.functional as F
 from monai.networks.nets import UNet
 
-from baseline import baseline_bone_mask, baseline_femur_masks
-from classes import BILATERAL_SWAP_MAP, CLASS_NAMES, NUM_CLASSES
-from config import (
+from src.baseline import baseline_bone_mask, baseline_femur_masks
+from src.classes import BILATERAL_SWAP_MAP, CLASS_NAMES, NUM_CLASSES
+from src.config import (
     BASE_DIR,
     BINARY_CKPT,
     DATA_PELVIS_V5,
@@ -46,13 +46,13 @@ from medical_engine import (
     refine_mask_with_edges,
     regularize_anatomical_mask,
 )
-from metrics import (
+from src.metrics import (
     binary_classification_and_hd95,
     dice_iou,
     mean_metrics_excluding_nan,
     per_class_metrics,
 )
-from segmentation import repair_proximal_femur_mask
+from src.segmentation import repair_proximal_femur_mask
 
 
 LANDMARK_CLASSES: Dict[str, int] = {

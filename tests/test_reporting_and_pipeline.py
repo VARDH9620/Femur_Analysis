@@ -11,7 +11,7 @@ import torch
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from generate_bone_report import generate_pdf_report
-from pipeline_runner import (
+from src.pipeline_runner import (
     build_case_csv_rows,
     load_reviewer_decisions,
     process_batch_folder,

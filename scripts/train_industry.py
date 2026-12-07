@@ -21,8 +21,11 @@ from torch.utils.data import DataLoader, Dataset
 from monai.networks.nets import UNet
 from monai.losses import DiceCELoss
 
-from classes import CLASS_NAMES, NUM_CLASSES
-from config import BASE_DIR, DATA_PELVIS_V5
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from src.classes import CLASS_NAMES, NUM_CLASSES
+from src.config import BASE_DIR, DATA_PELVIS_V5
 
 logging.basicConfig(
     level=logging.INFO,

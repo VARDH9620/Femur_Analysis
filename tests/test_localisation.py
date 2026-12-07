@@ -8,7 +8,7 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from localisation import (
+from src.localisation import (
     compute_centroid_error,
     derive_gt_centroids_from_mask19,
     localise_independent,

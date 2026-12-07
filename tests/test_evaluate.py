@@ -7,7 +7,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from config import DATA_PELVIS_V5
+from src.config import DATA_PELVIS_V5
 from evaluate import run_evaluation
 
 

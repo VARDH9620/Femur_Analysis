@@ -23,7 +23,7 @@ from typing import Any, Dict, List, Optional, Tuple, Union
 import cv2
 import numpy as np
 
-from classes import (
+from src.classes import (
     COLOR_PALETTE,
     LEFT_FEMUR_CLASSES as LEFT_ALL_CLASSES,
     LEFT_TROCH_CLASSES,

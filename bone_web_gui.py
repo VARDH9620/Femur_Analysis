@@ -22,8 +22,8 @@ import torch
 
 sys.path.append(str(Path(__file__).resolve().parent))
 
-from classes import COLOR_PALETTE, NUM_CLASSES
-from config import (
+from src.classes import COLOR_PALETTE, NUM_CLASSES
+from src.config import (
     BINARY_CKPT,
     DATA_PELVIS_V5,
     EVAL_DIR,
@@ -35,15 +35,15 @@ from config import (
 from evaluate import file_sha256, render_tp_fp_fn_overlay, run_evaluation
 from generate_bone_report import generate_pdf_report
 from medical_engine import generate_curtain_view, predict_bone_mask_industry
-from metrics import dice_iou, mean_metrics_excluding_nan, per_class_metrics
-from pipeline_runner import (
+from src.metrics import dice_iou, mean_metrics_excluding_nan, per_class_metrics
+from src.pipeline_runner import (
     build_case_csv_rows,
     process_batch_folder,
     run_full_case_analysis,
 )
 
 try:
-    import owner_features
+    from src import owner_features
 except ImportError:
     owner_features = None
 
@@ -468,11 +468,11 @@ if source_mode == "📂 Upload Custom Radiograph":
             with tempfile.NamedTemporaryFile(suffix=".dcm", delete=True) as tmp_dcm:
                 tmp_dcm.write(raw_bytes)
                 tmp_dcm.flush()
-                from preprocessing import load_radiograph_input
+                from src.preprocessing import load_radiograph_input
                 arr_dcm, meta_dcm = load_radiograph_input(Path(tmp_dcm.name))
                 img_input = arr_dcm
                 if meta_dcm.get("photometric_interpretation") == "MONOCHROME1":
-                    from preprocessing import convert_to_grayscale
+                    from src.preprocessing import convert_to_grayscale
                     img_input = convert_to_grayscale(arr_dcm, is_monochrome1=True)
         else:
             # cv2.imdecode strips all EXIF/file metadata and decodes raw pixels in memory

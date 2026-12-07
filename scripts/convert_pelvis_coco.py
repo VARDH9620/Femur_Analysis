@@ -13,8 +13,11 @@ import cv2
 import numpy as np
 from tqdm import tqdm
 
-from classes import COLOR_PALETTE
-from config import DATA_PELVIS_V5
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from src.classes import COLOR_PALETTE
+from src.config import DATA_PELVIS_V5
 
 def convert_split(dataset_dir: Path, split_name: str):
     split_dir = dataset_dir / split_name

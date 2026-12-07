@@ -15,7 +15,7 @@ import numpy as np
 import pandas as pd
 from scipy import ndimage as ndi
 
-from classes import CLASS_NAMES, NUM_CLASSES
+from src.classes import CLASS_NAMES, NUM_CLASSES
 
 
 def _validate_mask_pair(

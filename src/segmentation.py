@@ -24,8 +24,8 @@ import numpy as np
 import torch
 import torch.nn.functional as F
 
-from baseline import segment_baseline_threshold
-from classes import BILATERAL_SWAP_MAP, LEFT_FEMUR_CLASSES, RIGHT_FEMUR_CLASSES
+from src.baseline import segment_baseline_threshold
+from src.classes import BILATERAL_SWAP_MAP, LEFT_FEMUR_CLASSES, RIGHT_FEMUR_CLASSES
 from medical_engine import (
     compute_segmentation_metrics,
     predict_bone_mask_industry,

@@ -13,5 +13,4 @@ outputs/
 *.pdf
 *.log
 *.tmp
-SPEC.md
-specs/
+docs/

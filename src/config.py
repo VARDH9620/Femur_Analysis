@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Optional
 
 
-BASE_DIR: Path = Path(__file__).resolve().parent
+BASE_DIR: Path = Path(__file__).resolve().parent.parent
 MODELS_DIR: Path = BASE_DIR / "models"
 LEGACY_CHECKPOINTS_DIR: Path = (
     BASE_DIR / "proximal_femur_analysis_master" / "outputs" / "checkpoints"

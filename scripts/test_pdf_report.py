@@ -4,7 +4,10 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from config import DATA_PELVIS_V5, SAMPLE_IMAGES_DIR
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from src.config import DATA_PELVIS_V5, SAMPLE_IMAGES_DIR
 from generate_bone_report import generate_pdf_report
 from medical_engine import extract_proximal_femur_rois
 

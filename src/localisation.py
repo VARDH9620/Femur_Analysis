@@ -20,7 +20,7 @@ from typing import Any, Dict, List, Optional, Tuple
 import cv2
 import numpy as np
 
-from classes import LEFT_FEMUR_CLASSES, RIGHT_FEMUR_CLASSES
+from src.classes import LEFT_FEMUR_CLASSES, RIGHT_FEMUR_CLASSES
 
 
 def _bbox_iou(box_a: Tuple[int, int, int, int], box_b: Tuple[int, int, int, int]) -> float:

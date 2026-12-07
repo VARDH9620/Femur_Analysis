@@ -10,17 +10,17 @@ import torch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from baseline import segment_baseline_threshold
-from calibration import Calibration, resolve_pixel_spacing, taubin_circle_fit
+from src.baseline import segment_baseline_threshold
+from src.calibration import Calibration, resolve_pixel_spacing, taubin_circle_fit
 from generate_bone_report import generate_pdf_report
-from owner_features import (
+from src.owner_features import (
     extract_owner_metrics,
     is_owner_unlocked,
     lock_owner_session,
     verify_owner_password,
 )
-from pipeline_runner import build_case_csv_rows, run_full_case_analysis
-from quality import QUALITY_CONFIG, evaluate_quality_gate
+from src.pipeline_runner import build_case_csv_rows, run_full_case_analysis
+from src.quality import QUALITY_CONFIG, evaluate_quality_gate
 
 
 def test_owner_password_hmac_and_rate_limiting(monkeypatch):

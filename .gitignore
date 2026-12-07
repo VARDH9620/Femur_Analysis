@@ -31,7 +31,7 @@ data/
 !models/*.pt
 
 # Private / Optional Owner Module (uncomment below if publishing to a public GitHub repo)
-# owner_features.py
+# src/owner_features.py
 
 # Generated Outputs & Temp Runs (keep pre-computed evaluation summary for web deploy)
 outputs/*

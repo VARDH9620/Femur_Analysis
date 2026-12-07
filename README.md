@@ -36,34 +36,50 @@ An industry-grade, medical computer vision system for automated AP pelvis radiog
 
 ```text
 bone/
-├── bone_web_gui.py             # Streamlit Research Dashboard (single + batch + web-ready)
-├── medical_engine.py           # Core MONAI 2D U-Net inference, edge snapping & AI QA
-├── generate_bone_report.py     # High-resolution ReportLab PDF report generator
-├── pipeline_runner.py          # End-to-end stage orchestrator, CSV export & batch runner
-├── preprocessing.py            # Objective 1: Standardization, markers, implant flag, CLAHE
-├── localisation.py             # Objective 2: Side-specific L/R localisation & centroid error
-├── segmentation.py             # Objective 3: Dual-engine U-Net + softmax confidence & eval
-├── roi.py                      # Objective 3: Head/Neck/Trochanter ROIs & basic measurements
-├── baseline.py                 # Extracted classical Otsu/adaptive threshold baseline
-├── quality.py                  # Extracted image quality gate (sharpness, contrast, exposure)
-├── calibration.py              # Extracted DICOM/pixel spacing & Taubin circle-fit helpers
-├── owner_features.py           # Password-gated owner diagnostics (NSA/CCD & DEXA box)
-├── config.py                   # Relative pathlib paths & runtime settings
-├── classes.py                  # Single source of truth for 19-class taxonomy & colors
-├── evaluate.py                 # Held-out test split Dice/IoU, centroid error & timing eval
-├── train_industry.py           # MONAI 2D U-Net training script
-├── convert_pelvis_coco.py      # COCO polygon to binary & 19-class mask converter
-├── test_pdf_report.py          # End-to-end PDF verification script
-├── launch_gui.bat              # Windows 1-click launcher
-├── run_local.py                # Cross-platform Python launcher
-├── Dockerfile / .dockerignore  # Containerized CPU deployment (port 8501)
-├── runtime.txt / requirements.txt
-├── DEPLOY.md / cleanup_plan.md / cleanup_report.md
-├── .streamlit/config.toml      # Light theme, headless server, 25 MB upload limit
-├── models/                     # Web-deployable v2 checkpoints (best_bone_v2.pt, best_pelvis_v2.pt)
-├── sample_images/              # 4 anonymised demo radiographs for web mode
-├── tests/                      # pytest unit test suite (21 tests)
-└── proximal_femur_analysis_master/  # Local-only dataset (v5i) & preserved trained weights
+├── bone_web_gui.py                 # Streamlit Research Dashboard (entry point)
+├── medical_engine.py               # Core MONAI 2D U-Net inference, edge snapping & AI QA
+├── generate_bone_report.py         # High-resolution ReportLab PDF report generator
+├── evaluate.py                     # Reproducible held-out test split evaluator
+├── run_local.py                    # Cross-platform Python launcher
+├── launch_gui.bat                  # Windows 1-click launcher
+├── Dockerfile / .dockerignore      # Containerized CPU deployment (port 8501)
+├── runtime.txt / requirements.txt  # Python 3.13 + pinned dependencies
+├── README.md
+│
+├── src/                            # Core pipeline package
+│   ├── config.py                   # Relative pathlib paths & runtime settings
+│   ├── classes.py                  # Single source of truth for 19-class taxonomy & colors
+│   ├── preprocessing.py            # Objective 1: Standardization, markers, implant flag, CLAHE
+│   ├── localisation.py             # Objective 2: Side-specific L/R localisation & centroid error
+│   ├── segmentation.py             # Objective 3: Dual-engine U-Net + softmax confidence
+│   ├── roi.py                      # Objective 3: Head/Neck/Trochanter ROIs & basic measurements
+│   ├── baseline.py                 # Classical Otsu/adaptive threshold baseline
+│   ├── quality.py                  # Image quality gate (sharpness, contrast, exposure)
+│   ├── calibration.py              # Spatial calibration & Taubin circle-fit helpers
+│   ├── metrics.py                  # Pure Dice, IoU, precision, recall, HD95 & per-class metrics
+│   ├── pipeline_runner.py          # End-to-end case orchestrator, CSV & batch runner
+│   └── owner_features.py           # Password-gated owner diagnostics (NSA/CCD & DEXA box)
+│
+├── scripts/                        # Training, COCO mask conversion & PDF test utilities
+│   ├── train_industry.py
+│   ├── convert_pelvis_coco.py
+│   └── test_pdf_report.py
+│
+├── docs/                           # Architecture specs, deployment & cleanup docs
+│   ├── DEPLOY.md
+│   ├── SPEC.md
+│   ├── cleanup_plan.md
+│   ├── cleanup_report.md
+│   └── specs/
+│
+├── .streamlit/                     # Light theme, headless server, 25 MB upload limit
+├── models/                         # Web-deployable v2 checkpoints (best_bone_v2.pt, best_pelvis_v2.pt)
+├── sample_images/                  # 4 anonymised demo radiographs for web mode
+├── outputs/evaluation/             # Held-out test evaluation summary, CSVs & charts
+├── tests/                          # pytest unit & integration test suite (31 tests)
+├── proximal_femur_analysis_master/ # Local-only protected v5i dataset & trained checkpoints
+├── femur_analysis/                 # Local-only protected best_model.pt
+└── _archive/                       # Non-destructive archive (git-ignored)
 ```
 
 ---
@@ -79,7 +95,7 @@ Or directly with Streamlit:
 ```powershell
 streamlit run bone_web_gui.py --server.port 8501
 ```
-Open **`http://localhost:8501`** in your browser. See [DEPLOY.md](DEPLOY.md) for Streamlit Community Cloud and Docker deployment.
+Open **`http://localhost:8501`** in your browser. See [docs/DEPLOY.md](docs/DEPLOY.md) for Streamlit Community Cloud and Docker deployment.
 
 ---
 
@@ -90,16 +106,16 @@ To train or fine-tune models on custom radiograph datasets:
 .\venv\Scripts\Activate.ps1
 
 # 1. Train 18-Class Multi-Anatomical Recognizer
-python train_industry.py `
-    --data-root "D:\path\to\your\coco_or_png_dataset" `
+python scripts/train_industry.py `
+    --data-root "proximal_femur_analysis_master/data/raw/pelvis_xray.v5i.coco" `
     --mask-type multi `
     --epochs 60 `
     --batch-size 4 `
     --lr 0.0003
 
 # 2. Train High-Precision Binary Bone Segmenter
-python train_industry.py `
-    --data-root "D:\path\to\your\coco_or_png_dataset" `
+python scripts/train_industry.py `
+    --data-root "proximal_femur_analysis_master/data/raw/pelvis_xray.v5i.coco" `
     --mask-type binary `
     --epochs 80 `
     --batch-size 4 `
@@ -147,12 +163,12 @@ pytest tests/ -v
 
 | Objective | Requirement | Module / Function |
 |---|---|---|
-| **Objective 1** | Radiograph standardization, MONOCHROME1 inversion, 0.5–99.5% norm, border crop, marker `cv2.inpaint`, implant flag, CLAHE, quality gate | [preprocessing.py](preprocessing.py): `preprocess_pipeline`, `convert_to_grayscale`, `normalize_intensity`, `crop_uniform_borders`, `mask_border_markers`, `detect_metal_implant`, `apply_controlled_clahe`, `evaluate_quality_gate`, `render_preprocessing_comparison` |
-| **Objective 2** | Left/Right proximal-femur localisation (classes 3/4, 5/6, 11/12 + AP coordinate convention), YOLOv8 / intensity cross-check, L/R marker verification, unilateral handling, centroid error | [localisation.py](localisation.py): `localise_proximal_femora`, `localise_independent`, `derive_gt_centroids_from_mask19`, `compute_centroid_error` |
-| **Objective 3 (Seg)** | Dual-engine MONAI 2D U-Net + softmax confidence (`mean_prob`, `<0.6` fraction), classical Otsu/adaptive baseline, held-out test comparison | [segmentation.py](segmentation.py): `segment_pelvis_with_confidence`, `compute_side_segmentation_confidence`, `segment_baseline_threshold`, `extract_femur_side_masks`, `benchmark_segmentation_models`; [medical_engine.py](medical_engine.py): `predict_ultra_precision_pelvis`, `predict_bone_mask_industry` |
-| **Objective 3 (ROI & Metrics)** | Head (distance-transform max + circle), Neck (caliper sweep), Trochanteric & Combined ROIs in original frame, lossless PNGs, edge cases, basic measurements (`px`/`mm`/`cm²`) & perimeter (`cv2.arcLength`), symmetry (`0.85–1.15`) | [roi.py](roi.py): `extract_side_rois_and_measurements`; [medical_engine.py](medical_engine.py): `compute_femur_orthopedic_morphometry` |
-| **Objective 4** | 10-section research Streamlit dashboard, alpha slider, Head/Neck/Troch ROI tabs, confidence bars, quality/implant banners, AI QA + reviewer decision log, batch folder mode, CSV & extended PDF export, off-by-default NSA/CCD research toggle | [bone_web_gui.py](bone_web_gui.py), [pipeline_runner.py](pipeline_runner.py), [generate_bone_report.py](generate_bone_report.py) |
-| **Evaluation** | Held-out test Dice/IoU (U-Net vs baseline), centroid error (`px` & `mm`), mean stage timings | [evaluate.py](evaluate.py): `run_evaluation` |
+| **Objective 1** | Radiograph standardization, MONOCHROME1 inversion, 0.5–99.5% norm, border crop, marker `cv2.inpaint`, implant flag, CLAHE, quality gate | [src/preprocessing.py](src/preprocessing.py): `preprocess_pipeline`, `convert_to_grayscale`, `normalize_intensity`, `crop_uniform_borders`, `mask_border_markers`, `detect_metal_implant`, `apply_controlled_clahe`, `render_preprocessing_comparison`; [src/quality.py](src/quality.py): `evaluate_quality_gate` |
+| **Objective 2** | Left/Right proximal-femur localisation (classes 3/4, 5/6, 11/12 + AP coordinate convention), intensity cross-check, L/R marker verification, unilateral handling, centroid error | [src/localisation.py](src/localisation.py): `localise_proximal_femora`, `localise_independent`, `derive_gt_centroids_from_mask19`, `compute_centroid_error` |
+| **Objective 3 (Seg)** | Dual-engine MONAI 2D U-Net + softmax confidence (`mean_prob`, `<0.6` fraction), classical Otsu/adaptive baseline, pure metrics | [src/segmentation.py](src/segmentation.py): `segment_pelvis_with_confidence`, `compute_side_segmentation_confidence`, `repair_proximal_femur_mask`, `extract_femur_side_masks`; [src/baseline.py](src/baseline.py): `baseline_bone_mask`, `baseline_femur_masks`; [src/metrics.py](src/metrics.py): `dice_iou`, `per_class_metrics`, `binary_classification_and_hd95`; [medical_engine.py](medical_engine.py): `predict_ultra_precision_pelvis`, `predict_bone_mask_industry` |
+| **Objective 3 (ROI & Metrics)** | Head (distance-transform max + circle), Neck (caliper sweep), Trochanteric & Combined ROIs in original frame, lossless PNGs, edge cases, basic measurements (`px`/`mm`/`cm²`) & perimeter (`cv2.arcLength`), symmetry (`0.85–1.15`) | [src/roi.py](src/roi.py): `extract_side_rois_and_measurements`; [medical_engine.py](medical_engine.py): `compute_femur_orthopedic_morphometry` |
+| **Objective 4** | 10-section research Streamlit dashboard, alpha slider, Head/Neck/Troch ROI tabs, confidence bars, quality/implant banners, AI QA + reviewer decision, batch folder mode, CSV & extended PDF export, password-gated owner NSA/CCD & DEXA features | [bone_web_gui.py](bone_web_gui.py), [src/pipeline_runner.py](src/pipeline_runner.py), [src/owner_features.py](src/owner_features.py), [generate_bone_report.py](generate_bone_report.py) |
+| **Evaluation** | Held-out test Dice/IoU (U-Net vs baseline), HD95, Wilcoxon test, bootstrap CIs, centroid error (`px` & `mm`), stage timings | [evaluate.py](evaluate.py): `run_evaluation` |
 
 ---
 

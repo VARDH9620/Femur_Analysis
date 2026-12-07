@@ -9,7 +9,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from preprocessing import (
+from src.preprocessing import (
     apply_controlled_clahe,
     convert_to_grayscale,
     crop_uniform_borders,

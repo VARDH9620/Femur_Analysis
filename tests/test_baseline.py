@@ -8,7 +8,7 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from baseline import baseline_bone_mask, baseline_femur_masks, segment_baseline_threshold
+from src.baseline import baseline_bone_mask, baseline_femur_masks, segment_baseline_threshold
 
 
 def _synthetic_ap_pelvis(h: int = 240, w: int = 320) -> np.ndarray:

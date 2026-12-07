@@ -28,7 +28,7 @@ from reportlab.platypus import (
     TableStyle,
 )
 
-from classes import CLASS_NAMES
+from src.classes import CLASS_NAMES
 
 
 def generate_pdf_report(
