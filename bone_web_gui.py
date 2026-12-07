@@ -8,6 +8,7 @@ Radiographs are processed in memory only; nothing is logged or stored on disk.
 """
 
 import io
+import json
 import sys
 import tempfile
 from pathlib import Path
@@ -21,7 +22,7 @@ import torch
 
 sys.path.append(str(Path(__file__).resolve().parent))
 
-from classes import COLOR_PALETTE
+from classes import COLOR_PALETTE, NUM_CLASSES
 from config import (
     BINARY_CKPT,
     DATA_PELVIS_V5,
@@ -31,14 +32,15 @@ from config import (
     RESEARCH_DISCLAIMER,
     SAMPLE_IMAGES_DIR,
 )
+from evaluate import file_sha256, render_tp_fp_fn_overlay, run_evaluation
 from generate_bone_report import generate_pdf_report
-from medical_engine import generate_curtain_view
+from medical_engine import generate_curtain_view, predict_bone_mask_industry
+from metrics import dice_iou, mean_metrics_excluding_nan, per_class_metrics
 from pipeline_runner import (
     build_case_csv_rows,
     process_batch_folder,
     run_full_case_analysis,
 )
-from segmentation import benchmark_segmentation_models
 
 try:
     import owner_features
@@ -127,6 +129,40 @@ def load_models():
             pelvis_model = None
 
     return bin_model, pelvis_model, device
+
+
+@st.cache_data(show_spinner=False)
+def _cached_run_evaluation(
+    split: str,
+    use_ultra: bool,
+    use_tta: bool,
+    device_str: str,
+    bin_sha: Optional[str],
+    pelvis_sha: Optional[str],
+) -> Dict[str, Any]:
+    """Run held-out evaluation once per (split, settings, checkpoint hashes) combination."""
+    _ = (bin_sha, pelvis_sha)  # cache key includes checkpoint SHA-256 hashes
+    return run_evaluation(
+        data_root=DATA_PELVIS_V5,
+        split=split,
+        models_mode="both",
+        use_ultra=use_ultra,
+        use_tta=use_tta,
+        out_dir=EVAL_DIR,
+        device_arg=device_str,
+        seed=42,
+    )
+
+
+def _load_validation_artifacts() -> Tuple[Optional[Dict[str, Any]], Optional[pd.DataFrame], Optional[pd.DataFrame]]:
+    """Load pre-computed summary.json, per_class_metrics.csv, and timing.csv if present."""
+    sum_path = EVAL_DIR / "summary.json"
+    summary_data = json.loads(sum_path.read_text(encoding="utf-8")) if sum_path.exists() else None
+    cls_path = EVAL_DIR / "per_class_metrics.csv"
+    df_cls = pd.read_csv(cls_path) if cls_path.exists() else None
+    time_path = EVAL_DIR / "timing.csv"
+    df_time = pd.read_csv(time_path) if time_path.exists() else None
+    return summary_data, df_cls, df_time
 
 
 def _render_overlays(
@@ -271,34 +307,52 @@ with st.sidebar:
     st.divider()
     timing_sidebar_slot = st.empty()
 
-    # Local-only held-out test split benchmark (only shown when dataset exists locally)
+    # Held-out test split benchmark (local run via evaluate.py OR pre-computed summary.json on web)
     test_dir = DATA_PELVIS_V5 / "test"
-    if test_dir.exists():
-        st.divider()
-        with st.expander("📊 Held-Out Test Split Benchmark (Dice & IoU)", expanded=False):
-            eval_csv = EVAL_DIR / "results.csv"
-            if eval_csv.exists():
-                df_eval = pd.read_csv(eval_csv)
-                if not df_eval.empty:
-                    st.caption(f"Cached Evaluation ({len(df_eval)} test radiographs):")
-                    if "unet_dice" in df_eval and df_eval["unet_dice"].notna().any():
-                        st.metric("U-Net Mean Dice / IoU", f"{df_eval['unet_dice'].mean():.4f} / {df_eval['unet_iou'].mean():.4f}")
-                    st.metric("Baseline Mean Dice / IoU", f"{df_eval['baseline_dice'].mean():.4f} / {df_eval['baseline_iou'].mean():.4f}")
-                    st.dataframe(df_eval.head(8), use_container_width=True, hide_index=True)
-            if st.button("Run U-Net vs Baseline Benchmark", use_container_width=True):
-                with st.spinner("Benchmarking U-Net vs Otsu baseline..."):
-                    bench = benchmark_segmentation_models(
-                        test_dir=test_dir,
-                        bin_model=bin_model,
-                        pelvis_model=pelvis_model,
-                        device=device,
-                        output_dir=EVAL_DIR,
+    st.divider()
+    with st.expander("📊 Held-Out Test Benchmark (Dice & IoU)", expanded=False):
+        if test_dir.exists():
+            eval_split = st.selectbox("Split", ["test", "valid"], index=0)
+            if st.button("Run evaluation", use_container_width=True):
+                prog_bar = st.progress(0.0, text="Starting evaluation...")
+
+                def _on_prog(idx: int, total: int, cname: str) -> None:
+                    frac = float(idx) / max(1, total)
+                    prog_bar.progress(min(1.0, frac), text=f"Evaluating {cname} ({idx}/{total})")
+
+                bin_sha = file_sha256(BINARY_CKPT)
+                pelvis_sha = file_sha256(PELVIS_CKPT)
+                # Use live progress callback on fresh run, or cached summary if settings unchanged
+                if st.session_state.get("last_eval_key") == (eval_split, enable_ultra, enable_tta, device.type, bin_sha, pelvis_sha):
+                    summary_res = _cached_run_evaluation(eval_split, enable_ultra, enable_tta, device.type, bin_sha, pelvis_sha)
+                else:
+                    summary_res = run_evaluation(
+                        data_root=DATA_PELVIS_V5,
+                        split=eval_split,
+                        models_mode="both",
+                        use_ultra=enable_ultra,
+                        use_tta=enable_tta,
+                        out_dir=EVAL_DIR,
+                        device_arg=device.type,
+                        seed=42,
+                        progress_callback=_on_prog,
                     )
-                st.success(
-                    f"U-Net Dice: **{bench['unet_mean_dice']:.4f}** (IoU {bench['unet_mean_iou']:.4f}, {bench['unet_mean_time_ms']:.0f} ms) | "
-                    f"Baseline Dice: **{bench['baseline_mean_dice']:.4f}** (IoU {bench['baseline_mean_iou']:.4f}, {bench['baseline_mean_time_ms']:.0f} ms)"
-                )
-                st.image(bench["chart_path"], use_container_width=True)
+                    st.session_state["last_eval_key"] = (eval_split, enable_ultra, enable_tta, device.type, bin_sha, pelvis_sha)
+                prog_bar.progress(1.0, text="Evaluation complete.")
+                st.session_state["latest_eval_summary"] = summary_res
+        else:
+            st.info("Dataset not available in this deployment. Showing pre-computed held-out test results.")
+
+        val_summary, _, _ = _load_validation_artifacts()
+        if val_summary and val_summary.get("aggregates"):
+            aggs = val_summary["aggregates"]
+            b_u = aggs.get("unet_binary_dice") or {}
+            b_i = aggs.get("unet_binary_iou") or {}
+            m_u = aggs.get("multi_mean_dice") or {}
+            if b_u.get("mean") is not None:
+                st.metric("Binary U-Net Dice / IoU", f"{b_u['mean']:.4f} ± {b_u.get('std', 0):.4f} / {b_i.get('mean', 0):.4f}")
+            if m_u.get("mean") is not None:
+                st.metric("19-Class Mean Dice", f"{m_u['mean']:.4f} ± {m_u.get('std', 0):.4f}")
 
     # Neutral collapsed expander for owner-only features
     if owner_features is not None:
@@ -390,6 +444,7 @@ source_mode = st.radio("Select Radiograph Input:", input_choices, horizontal=Tru
 
 img_input: Any = None
 case_id = "Custom_Case"
+gt_image_path: Optional[Path] = None
 
 if source_mode == "📂 Upload Custom Radiograph":
     uploaded = st.file_uploader(
@@ -452,6 +507,7 @@ else:
             sel_path = benchmarks_dir / sel_case
             img_input = cv2.imread(str(sel_path), cv2.IMREAD_UNCHANGED)
             case_id = sel_path.stem
+            gt_image_path = sel_path
 
 if img_input is None:
     st.info("👆 Upload a de-identified AP radiograph or pick a sample radiograph to begin.")
@@ -721,9 +777,86 @@ active_rev = st.session_state["reviewer_decisions"].get(
     case_id, {"decision": rev_decision, "reviewer": rev_code, "comment": rev_comment}
 )
 
+# Optional single-image ground-truth evaluation (ONLY for local benchmark cases with GT masks)
+single_case_gt_metrics: Optional[Dict[str, Any]] = None
+if gt_image_path is not None:
+    gt_bin_p = gt_image_path.with_name(f"{gt_image_path.stem}_gtmask.png")
+    gt_19_p = gt_image_path.with_name(f"{gt_image_path.stem}_gtmask19.png")
+    gt_bin_arr = cv2.imread(str(gt_bin_p), cv2.IMREAD_GRAYSCALE) if gt_bin_p.exists() else None
+    gt_19_arr = cv2.imread(str(gt_19_p), cv2.IMREAD_GRAYSCALE) if gt_19_p.exists() else None
+    if gt_bin_arr is not None or gt_19_arr is not None:
+        st.divider()
+        st.subheader("🧪 Single-Image Ground-Truth Evaluation (Benchmark Case Only)")
+        single_case_gt_metrics = {}
+        gt_cols = st.columns(3)
+        tp_fp_fn_pred = None
+        tp_fp_fn_gt = None
+
+        if gt_bin_arr is not None and bin_model is not None:
+            bin_direct, _ = predict_bone_mask_industry(bin_model, img_gray, device, img_size=512, confidence=0.5, use_tta=enable_tta)
+            bd, bi = dice_iou(bin_direct, gt_bin_arr)
+            single_case_gt_metrics["binary_dice"] = round(bd, 4)
+            single_case_gt_metrics["binary_iou"] = round(bi, 4)
+            gt_cols[0].metric("Binary U-Net Dice / IoU", f"{bd:.4f} / {bi:.4f}")
+            tp_fp_fn_pred, tp_fp_fn_gt = bin_direct, gt_bin_arr
+
+        if gt_19_arr is not None:
+            pred_solid = ((multi_mask > 0) & (multi_mask != 13)).astype(np.uint8) * 255
+            gt_solid = ((gt_19_arr > 0) & (gt_19_arr != 13)).astype(np.uint8) * 255
+            sd, si = dice_iou(pred_solid, gt_solid)
+            pc_df = per_class_metrics(multi_mask, gt_19_arr, num_classes=NUM_CLASSES)
+            md, _ = mean_metrics_excluding_nan(pc_df)
+            single_case_gt_metrics["solid_bone_dice"] = round(sd, 4)
+            single_case_gt_metrics["solid_bone_iou"] = round(si, 4)
+            single_case_gt_metrics["multi_mean_dice"] = round(md, 4)
+            gt_cols[1].metric("Solid Bone Dice / IoU (excl. 13)", f"{sd:.4f} / {si:.4f}")
+            gt_cols[2].metric("19-Class Mean Dice", f"{md:.4f}")
+            tp_fp_fn_pred, tp_fp_fn_gt = pred_solid, gt_solid
+
+        if tp_fp_fn_pred is not None and tp_fp_fn_gt is not None:
+            if st.checkbox("Show TP (green) / FP (red) / FN (blue) Overlay", value=False):
+                tp_ov = render_tp_fp_fn_overlay(img_gray, tp_fp_fn_pred, tp_fp_fn_gt)
+                st.image(cv2.cvtColor(tp_ov, cv2.COLOR_BGR2RGB), caption="TP (Green) | FP (Red) | FN (Blue)", use_container_width=True)
+
+# Full Held-Out Test Validation Dashboard Panel (from outputs/evaluation/)
+val_summary_data, df_val_cls, df_val_time = _load_validation_artifacts()
+if val_summary_data is not None and val_summary_data.get("aggregates"):
+    with st.expander("📈 Model Held-Out Validation Metrics, Per-Class Table & Timing", expanded=False):
+        if not DATA_PELVIS_V5.exists():
+            st.info("Dataset not available in this deployment — displaying pre-computed held-out test metrics.")
+        aggs = val_summary_data["aggregates"]
+        vc1, vc2, vc3, vc4 = st.columns(4)
+        for col, title, key in [
+            (vc1, "Binary U-Net Dice", "unet_binary_dice"),
+            (vc2, "Binary U-Net IoU", "unet_binary_iou"),
+            (vc3, "19-Class Mean Dice", "multi_mean_dice"),
+            (vc4, "Baseline Otsu Dice", "baseline_dice"),
+        ]:
+            a = aggs.get(key) or {}
+            if a.get("mean") is not None:
+                col.metric(title, f"{a['mean']:.4f} ± {a.get('std', 0):.4f}")
+
+        chart_p = EVAL_DIR / "unet_vs_baseline.png"
+        c_left, c_right = st.columns(2)
+        with c_left:
+            if chart_p.exists():
+                st.image(str(chart_p), caption="U-Net vs Classical Baseline", use_container_width=True)
+        with c_right:
+            if df_val_time is not None and not df_val_time.empty:
+                st.markdown("**Stage Timing (ms)**")
+                st.dataframe(df_val_time, use_container_width=True, hide_index=True)
+
+        if df_val_cls is not None and not df_val_cls.empty:
+            st.markdown("**19-Class Per-Structure Results (Background Excluded)**")
+            st.dataframe(df_val_cls, use_container_width=True, hide_index=True)
+
 # 10. Downloads: Extended PDF report AND CSV (in-memory BytesIO / temp context)
 st.divider()
 st.subheader("10. Downloads (PDF Report & CSV Export)")
+include_val_pdf = st.checkbox(
+    "Include Held-Out Test Validation Summary in PDF Report",
+    value=(val_summary_data is not None),
+)
 d1, d2 = st.columns(2)
 
 with d1:
@@ -746,6 +879,7 @@ with d1:
             roi_measurements=rois,
             reviewer_decision=active_rev,
             include_advanced_nsa=owner_unlocked,
+            validation_summary=val_summary_data if include_val_pdf else None,
         )
         pdf_bytes = Path(pdf_path).read_bytes()
 
@@ -759,7 +893,12 @@ with d1:
 
 with d2:
     csv_rows = build_case_csv_rows(
-        case_id, analysis, reviewer_record=active_rev, include_owner_features=owner_unlocked
+        case_id,
+        analysis,
+        reviewer_record=active_rev,
+        include_owner_features=owner_unlocked,
+        validation_summary=val_summary_data,
+        single_case_gt_metrics=single_case_gt_metrics,
     )
     csv_buf = io.BytesIO(pd.DataFrame(csv_rows).to_csv(index=False).encode("utf-8"))
     st.download_button(

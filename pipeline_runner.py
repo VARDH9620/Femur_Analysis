@@ -201,6 +201,8 @@ def build_case_csv_rows(
     analysis: Dict[str, Any],
     reviewer_record: Optional[Dict[str, str]] = None,
     include_owner_features: bool = False,
+    validation_summary: Optional[Dict[str, Any]] = None,
+    single_case_gt_metrics: Optional[Dict[str, Any]] = None,
 ) -> List[Dict[str, Any]]:
     """
     Build one CSV row per side (Right, Left) containing measurements, confidences,
@@ -274,6 +276,22 @@ def build_case_csv_rows(
                 "dexa_box_w_mm": s_roi.get("dexa_box_w_mm") if present else None,
                 "dexa_box_h_mm": s_roi.get("dexa_box_h_mm") if present else None,
                 "cortical_ratio": s_roi.get("cortical_ratio") if present else None,
+            })
+        if single_case_gt_metrics is not None:
+            row.update({
+                "gt_image_binary_dice": single_case_gt_metrics.get("binary_dice"),
+                "gt_image_binary_iou": single_case_gt_metrics.get("binary_iou"),
+                "gt_image_solid_bone_dice": single_case_gt_metrics.get("solid_bone_dice"),
+                "gt_image_solid_bone_iou": single_case_gt_metrics.get("solid_bone_iou"),
+                "gt_image_multi_mean_dice": single_case_gt_metrics.get("multi_mean_dice"),
+            })
+        if validation_summary is not None and validation_summary.get("aggregates"):
+            aggs = validation_summary["aggregates"]
+            row.update({
+                "heldout_test_unet_binary_dice": (aggs.get("unet_binary_dice") or {}).get("mean"),
+                "heldout_test_unet_solid_dice": (aggs.get("unet_solid_bone_dice") or {}).get("mean"),
+                "heldout_test_multi_mean_dice": (aggs.get("multi_mean_dice") or {}).get("mean"),
+                "heldout_test_baseline_dice": (aggs.get("baseline_dice") or {}).get("mean"),
             })
         rows.append(row)
     return rows

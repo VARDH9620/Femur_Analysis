@@ -33,8 +33,10 @@ data/
 # Private / Optional Owner Module (uncomment below if publishing to a public GitHub repo)
 # owner_features.py
 
-# Generated Outputs & Temp Runs
+# Generated Outputs & Temp Runs (keep pre-computed evaluation summary for web deploy)
 outputs/
+!outputs/evaluation/
+outputs/evaluation/worst_cases/
 */outputs/
 *.tmp
 *.log

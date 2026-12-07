@@ -48,6 +48,7 @@ def generate_pdf_report(
     roi_measurements: Optional[Dict] = None,
     reviewer_decision: Optional[Dict] = None,
     include_advanced_nsa: bool = True,
+    validation_summary: Optional[Dict] = None,
 ) -> str:
     """Generate a medical document report PDF."""
     doc = SimpleDocTemplate(
@@ -553,6 +554,41 @@ def generate_pdf_report(
                 cell_style,
             ))
             story.append(Spacer(1, 10))
+
+    # 7. Optional Held-Out Test Set Validation Summary (model-level, NOT per-image score)
+    if validation_summary is not None and validation_summary.get("aggregates"):
+        aggs = validation_summary["aggregates"]
+        v_cfg = validation_summary.get("config", {})
+        story.append(Paragraph("7. VALIDATION (HELD-OUT TEST SET BENCHMARK — MODEL LEVEL)", heading_style))
+        story.append(Paragraph(
+            f"<i>Note: These are aggregate model-level metrics on the held-out "
+            f"<b>{v_cfg.get('split', 'test')}</b> cohort (n={v_cfg.get('n_images', 'N/A')}), "
+            f"not a ground-truth accuracy score for this individual radiograph.</i>",
+            cell_style,
+        ))
+        story.append(Spacer(1, 4))
+
+        def _fmt_agg(key: str) -> str:
+            a = aggs.get(key) or {}
+            if a.get("mean") is None:
+                return "-"
+            return f"{a['mean']:.4f} ± {a.get('std', 0.0):.4f} (CI95: [{a.get('ci95_low', 0.0):.4f}, {a.get('ci95_high', 0.0):.4f}])"
+
+        val_rows = [
+            [Paragraph("<b>Benchmark Metric</b>", cell_bold), Paragraph("<b>Held-Out Test Score (Mean ± Std)</b>", cell_bold)],
+            [Paragraph("Binary U-Net Bone Dice (vs gtmask)", cell_style), Paragraph(_fmt_agg("unet_binary_dice"), cell_style)],
+            [Paragraph("19-Class Solid Bone Dice (excl. class 13)", cell_style), Paragraph(_fmt_agg("unet_solid_bone_dice"), cell_style)],
+            [Paragraph("19-Class Per-Structure Mean Dice", cell_style), Paragraph(_fmt_agg("multi_mean_dice"), cell_style)],
+            [Paragraph("Classical Otsu Baseline Dice", cell_style), Paragraph(_fmt_agg("baseline_dice"), cell_style)],
+        ]
+        val_table = Table(val_rows, colWidths=[240, 300])
+        val_table.setStyle(TableStyle([
+            ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#E2E8F0")),
+            ("GRID", (0, 0), (-1, -1), 0.5, colors.HexColor("#CBD5E0")),
+            ("PADDING", (0, 0), (-1, -1), 3),
+        ]))
+        story.append(val_table)
+        story.append(Spacer(1, 10))
 
     # Disclaimer
     disclaimer = (
