@@ -1,28 +1,45 @@
-# Python
+# Python & Testing
 __pycache__/
 *.py[cod]
 *$py.class
 *.so
 .Python
 *.bak
+*.orig
 .pytest_cache/
+.coverage
+htmlcov/
+build/
+dist/
+*.egg-info/
 
-# Virtual Environments
+# Virtual Environments & Environment Variables
 venv/
+.venv/
 env/
 ENV/
 .venv_cpu/
+.env
+.env.*
 
 # Local Archive & Legacy Subprojects
 _archive/
 femur_analysis/
 proximal_femur_analysis_master/
 
-# Local Datasets & Secrets
+# Local Datasets, Clinical Files & Secrets
 data/
 dataset/
 */data/
 .streamlit/secrets.toml
+*.xlsx
+*.xls
+*.dcm
+*.nii
+*.nii.gz
+*.exe
+*.zip
+review_log.csv
 
 # Model Checkpoints (ignore large/legacy weights, keep models/*.pt for web deploy)
 *.pt
