@@ -138,7 +138,7 @@ def run_full_case_analysis(
     implanted_sides: List[str] = []
     if auto_exclude_implants:
         implanted_sides, inf_imp_mask = identify_implanted_femur_sides(
-            prep["artefact_report"], multi_mask
+            prep["artefact_report"], multi_mask, img_gray=img_gray
         )
         if implanted_sides:
             multi_mask, bone_mask, side_masks = exclude_implanted_femora(
@@ -146,6 +146,12 @@ def run_full_case_analysis(
             )
             seg["multi_mask"] = multi_mask
             seg["bone_mask"] = bone_mask
+            if not prep["artefact_report"].get("implant_suspected"):
+                prep["artefact_report"]["implant_suspected"] = True
+                prep["artefact_report"]["implant_area_pct"] = round(
+                    float(np.count_nonzero(inf_imp_mask)) / max(1.0, float(np.count_nonzero(bone_mask) + np.count_nonzero(inf_imp_mask))) * 100.0,
+                    3,
+                )
             for imp_s in implanted_sides:
                 seg["confidence"][imp_s] = {
                     "side": imp_s,
@@ -156,6 +162,9 @@ def run_full_case_analysis(
                     "confidence": 0.0,
                     "excluded_reason": "metallic_implant",
                 }
+        elif prep["artefact_report"].get("implant_suspected") and prep["artefact_report"].get("implant_area_pct", 0.0) < 1.25:
+            # Clear borderline spine-only false-positive triggers when neither hip side shows metal
+            prep["artefact_report"]["implant_suspected"] = False
     prep["artefact_report"]["implanted_sides"] = list(implanted_sides)
 
     # Stage 3: Objective 2 Side-Specific Localisation

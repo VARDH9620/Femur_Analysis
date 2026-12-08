@@ -14,7 +14,7 @@ from __future__ import annotations
 import csv
 import time
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 import cv2
 import matplotlib
@@ -26,6 +26,7 @@ import torch.nn.functional as F
 
 from src.baseline import segment_baseline_threshold
 from src.classes import BILATERAL_SWAP_MAP, LEFT_FEMUR_CLASSES, RIGHT_FEMUR_CLASSES
+from src.preprocessing import normalize_intensity
 from medical_engine import (
     compute_segmentation_metrics,
     predict_bone_mask_industry,
@@ -192,6 +193,7 @@ def segment_pelvis_with_confidence(
         prob_for_conf = p_full
 
     multi_mask = repair_proximal_femur_mask(multi_mask, bone_mask)
+    multi_mask, bone_mask = clean_spurious_segmentation_islands(multi_mask, bone_mask)
     conf_dict = {
         "Right": compute_side_segmentation_confidence(multi_mask, prob_for_conf, "Right"),
         "Left": compute_side_segmentation_confidence(multi_mask, prob_for_conf, "Left"),
@@ -203,6 +205,57 @@ def segment_pelvis_with_confidence(
         "prob_multi": prob_for_conf,
         "confidence": conf_dict,
     }
+
+
+def clean_spurious_segmentation_islands(
+    multi_mask: np.ndarray,
+    bone_mask: Optional[np.ndarray] = None,
+) -> Tuple[np.ndarray, Optional[np.ndarray]]:
+    """
+    Remove disconnected soft-tissue false-positive islands (e.g. stray blobs
+    below the pelvis between or lateral to the thighs) and isolated tiny
+    trochanteric fragments without affecting main pelvic/femoral structures.
+    """
+    h, w = multi_mask.shape[:2]
+    cleaned = multi_mask.copy()
+    clean_bone = bone_mask.copy() if bone_mask is not None else None
+
+    # 1. Remove isolated foreground bone islands in the lower pelvic/femur half
+    fg = ((cleaned > 0) & (cleaned != 13)).astype(np.uint8)
+    n_fg, fg_lbl, fg_stats, fg_cents = cv2.connectedComponentsWithStats(fg, connectivity=8)
+    min_fg_area = max(400, int(h * w * 0.008))
+    if n_fg > 1:
+        max_fg = int(np.max(fg_stats[1:, cv2.CC_STAT_AREA]))
+        for i in range(1, n_fg):
+            area_i = int(fg_stats[i, cv2.CC_STAT_AREA])
+            cy_i = float(fg_cents[i][1])
+            if cy_i > h * 0.45 and area_i < min(min_fg_area, int(max_fg * 0.15)):
+                island = fg_lbl == i
+                cleaned[island] = 0
+                if clean_bone is not None:
+                    clean_bone[island] = 0
+
+    # 2. Prune small detached secondary fragments on trochanteric classes (5, 6, 11, 12)
+    fg_all = ((cleaned > 0) & (cleaned != 13)).astype(np.uint8)
+    for cid in (5, 6, 11, 12):
+        cm = (cleaned == cid).astype(np.uint8)
+        if not np.any(cm):
+            continue
+        nc, clbl, cst, _ = cv2.connectedComponentsWithStats(cm, connectivity=8)
+        if nc <= 2:
+            continue
+        largest = int(np.max(cst[1:, cv2.CC_STAT_AREA]))
+        other_fg = fg_all & (cm == 0)
+        other_dil = cv2.dilate(other_fg, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))) > 0
+        for i in range(1, nc):
+            area_i = int(cst[i, cv2.CC_STAT_AREA])
+            comp = clbl == i
+            if area_i < largest * 0.18 and not np.any(comp & other_dil):
+                cleaned[comp] = 0
+                if clean_bone is not None:
+                    clean_bone[comp] = 0
+
+    return cleaned, clean_bone
 
 
 def repair_proximal_femur_mask(
@@ -316,45 +369,124 @@ def _map_implant_mask_to_shape(
 def identify_implanted_femur_sides(
     artefact_report: Dict[str, Any],
     multi_mask: np.ndarray,
+    img_gray: Optional[np.ndarray] = None,
     min_overlap_ratio: float = 0.025,
     min_overlap_px: int = 150,
 ) -> Tuple[List[str], np.ndarray]:
     """
     Determine which femur side(s) (``'Right'``, ``'Left'``) contain a detected
-    metallic implant by checking spatial overlap between the mapped implant mask
-    and each side's proximal femur region.
+    metallic implant using:
+    1. Spatial overlap of Objective 1 ``implant_mask`` with each proximal femur.
+    2. Localized per-hip dense-metal intensity & bilateral asymmetry checks
+       (catching implants even when spine/text clips whole-image percentiles).
     """
     h, w = multi_mask.shape[:2]
-    if not artefact_report.get("implant_suspected"):
-        return [], np.zeros((h, w), dtype=np.uint8)
-
     inf_imp = _map_implant_mask_to_shape(artefact_report, (h, w))
-    imp_bin = inf_imp > 0
-    if not np.any(imp_bin):
-        return [], inf_imp
+    global_suspected = bool(artefact_report.get("implant_suspected"))
 
     k_dil = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (21, 21))
     side_configs = [
-        ("Right", RIGHT_FEMUR_CLASSES + (2,), 0, int(w * 0.58), 0, int(w * 0.42)),
-        ("Left", LEFT_FEMUR_CLASSES + (1,), int(w * 0.42), w, int(w * 0.58), w),
+        ("Right", RIGHT_FEMUR_CLASSES + (2,), 0, int(w * 0.58), int(w * 0.05), int(w * 0.44)),
+        ("Left", LEFT_FEMUR_CLASSES + (1,), int(w * 0.42), w, int(w * 0.56), int(w * 0.95)),
     ]
-    implanted: List[str] = []
-    for side, cids, hx0, hx1, lat_x0, lat_x1 in side_configs:
-        side_mask = np.isin(multi_mask, cids).astype(np.uint8)
-        side_mask[:, :hx0] = 0
-        side_mask[:, hx1:] = 0
-        side_dil = cv2.dilate(side_mask, k_dil) > 0
-        side_px = int(np.count_nonzero(side_dil))
 
+    # Signal 1: mapped global implant_mask overlap per femur side
+    imp_bin = inf_imp > 0
+    implanted: List[str] = []
+    side_masks_dil: Dict[str, np.ndarray] = {}
+    for side, cids, hx0, hx1, lat_x0, lat_x1 in side_configs:
+        sm = np.isin(multi_mask, cids).astype(np.uint8)
+        sm[:, :hx0] = 0
+        sm[:, hx1:] = 0
+        sdil = cv2.dilate(sm, k_dil) > 0
+        side_masks_dil[side] = sdil
+        if not (global_suspected and np.any(imp_bin)):
+            continue
+        side_px = int(np.count_nonzero(sdil))
         if side_px >= int(h * w * 0.002):
-            ov_px = int(np.count_nonzero(imp_bin & side_dil))
+            ov_px = int(np.count_nonzero(imp_bin & sdil))
             if ov_px >= min_overlap_px and (ov_px / float(side_px)) >= min_overlap_ratio:
                 implanted.append(side)
         else:
-            # Fallback if prosthesis prevented segmentation of that femur side
             lat_imp = int(np.count_nonzero(imp_bin[int(h * 0.25):, lat_x0:lat_x1]))
             if lat_imp >= max(min_overlap_px, int(h * w * 0.002)):
                 implanted.append(side)
+
+    # Signal 2: localized per-hip metal detection on hip-band & gentle-normalized radiograph
+    if img_gray is not None:
+        g_norm = normalize_intensity(img_gray, low_pct=0.2, high_pct=99.8)
+        if g_norm.shape[:2] != (h, w):
+            g_norm = cv2.resize(g_norm, (w, h), interpolation=cv2.INTER_AREA)
+
+        k_open = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (7, 7))
+        open245 = cv2.morphologyEx((g_norm >= 245).astype(np.uint8) * 255, cv2.MORPH_OPEN, k_open) > 0
+        open238 = cv2.morphologyEx((g_norm >= 238).astype(np.uint8) * 255, cv2.MORPH_OPEN, k_open) > 0
+
+        side_p95: Dict[str, float] = {}
+        side_f230: Dict[str, float] = {}
+        for side, _, _, _, _, _ in side_configs:
+            sd = side_masks_dil[side]
+            if np.any(sd):
+                vals = g_norm[sd]
+                side_p95[side] = float(np.percentile(vals, 95))
+                side_f230[side] = float(np.mean(vals >= 230))
+            else:
+                side_p95[side] = 0.0
+                side_f230[side] = 0.0
+
+        # Hip-band normalization (excludes upper lumbar spine rods and corner scanner text)
+        y0_b, y1_b = int(0.28 * h), int(0.95 * h)
+        x0_b, x1_b = int(0.05 * w), int(0.95 * w)
+        band_o235_full = np.zeros((h, w), dtype=bool)
+        band_pct: Dict[str, float] = {"Right": 0.0, "Left": 0.0}
+        band_p99: Dict[str, float] = {"Right": 0.0, "Left": 0.0}
+        if y1_b > y0_b + 10 and x1_b > x0_b + 10:
+            hb_src = img_gray[y0_b:y1_b, x0_b:x1_b]
+            if hb_src.shape[:2] != (y1_b - y0_b, x1_b - x0_b):
+                hb_src = cv2.resize(
+                    img_gray, (w, h), interpolation=cv2.INTER_AREA
+                )[y0_b:y1_b, x0_b:x1_b]
+            hb = normalize_intensity(hb_src, low_pct=0.5, high_pct=99.9)
+            bw_b = hb.shape[1]
+            k5 = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
+            o235_hb = cv2.morphologyEx((hb >= 235).astype(np.uint8) * 255, cv2.MORPH_OPEN, k5) > 0
+            band_o235_full[y0_b:y1_b, x0_b:x1_b] = o235_hb
+            r_slice = o235_hb[:, : int(bw_b * 0.40)]
+            l_slice = o235_hb[:, int(bw_b * 0.60) :]
+            band_pct["Right"] = float(np.count_nonzero(r_slice)) / max(1.0, float(hb.size)) * 100.0
+            band_pct["Left"] = float(np.count_nonzero(l_slice)) / max(1.0, float(hb.size)) * 100.0
+            if hb[:, : int(bw_b * 0.40)].size > 0:
+                band_p99["Right"] = float(np.percentile(hb[:, : int(bw_b * 0.40)], 99))
+            if hb[:, int(bw_b * 0.60) :].size > 0:
+                band_p99["Left"] = float(np.percentile(hb[:, int(bw_b * 0.60) :], 99))
+
+        for side, _, _, _, lat_x0, lat_x1 in side_configs:
+            other = "Left" if side == "Right" else "Right"
+            lat_roi = np.zeros((h, w), dtype=bool)
+            lat_roi[int(h * 0.30):int(h * 0.96), lat_x0:lat_x1] = True
+            lat_metal_px = int(np.count_nonzero(open245 & lat_roi))
+            ov_238_px = int(np.count_nonzero(open238 & side_masks_dil[side]))
+
+            has_lat_metal = lat_metal_px >= int(h * w * 0.0035) and ov_238_px >= int(h * w * 0.001)
+            has_asym_metal = (
+                side_p95[side] >= 244.0
+                and side_f230[side] >= 0.22
+                and (
+                    (side_f230[side] - side_f230[other]) >= 0.18
+                    or (side_p95[side] - side_p95[other]) >= 18.0
+                )
+            )
+            has_band_asym = (
+                band_p99[side] >= 245.0
+                and band_pct[side] >= 0.65
+                and (band_p99[side] - band_p99[other]) >= 25.0
+                and (band_pct[side] - band_pct[other]) >= 0.55
+            )
+            if (has_lat_metal or has_asym_metal or has_band_asym) and side not in implanted:
+                implanted.append(side)
+            if side in implanted:
+                hip_metal = ((open238 | band_o235_full) & (side_masks_dil[side] | lat_roi)).astype(np.uint8) * 255
+                inf_imp = np.maximum(inf_imp, hip_metal)
 
     return implanted, inf_imp
 
@@ -367,8 +499,9 @@ def exclude_implanted_femora(
     implant_mask_inf: Optional[np.ndarray] = None,
 ) -> Tuple[np.ndarray, np.ndarray, Dict[str, np.ndarray]]:
     """
-    Eliminate femur segmentation masks for any side containing a metallic implant
-    while keeping contralateral native femur structures intact.
+    Eliminate femur segmentation masks (and any overlapping prosthetic fragments
+    in the implanted hip) for any side containing a metallic implant while keeping
+    contralateral native femur structures intact.
     """
     if not implanted_sides:
         return multi_mask, bone_mask, side_masks
@@ -377,6 +510,11 @@ def exclude_implanted_femora(
     clean_multi = multi_mask.copy()
     clean_bone = bone_mask.copy()
     clean_sides = {k: v.copy() for k, v in side_masks.items()}
+
+    imp_dil = None
+    if implant_mask_inf is not None and implant_mask_inf.shape[:2] == (h, w) and np.any(implant_mask_inf > 0):
+        k_imp = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (25, 25))
+        imp_dil = cv2.dilate((implant_mask_inf > 0).astype(np.uint8), k_imp) > 0
 
     configs = {
         "Right": (RIGHT_FEMUR_CLASSES, 0, int(w * 0.58)),
@@ -394,8 +532,19 @@ def exclude_implanted_femora(
         if side in clean_sides:
             clean_bone[clean_sides[side] > 0] = 0
             clean_sides[side] = np.zeros((h, w), dtype=np.uint8)
-        if implant_mask_inf is not None and implant_mask_inf.shape[:2] == (h, w):
-            clean_bone[(implant_mask_inf > 0) & hemi_slice] = 0
+        if imp_dil is not None:
+            metal_hemi = imp_dil & hemi_slice
+            clean_multi[metal_hemi] = 0
+            clean_bone[metal_hemi] = 0
+            # Prune small fragmented acetabulum/pelvis bits left inside that hip socket/shaft next to metal
+            acet_cid = 2 if side == "Right" else 1
+            clean_multi[(clean_multi == acet_cid) & hemi_slice] = 0
+            lat_x0, lat_x1 = (0, int(w * 0.35)) if side == "Right" else (int(w * 0.65), w)
+            lat_zone = np.zeros((h, w), dtype=bool)
+            lat_zone[int(h * 0.45):, lat_x0:lat_x1] = True
+            stray_pelvis = np.isin(clean_multi, (7, 8, 9, 10, 15, 16)) & lat_zone
+            clean_multi[stray_pelvis] = 0
+            clean_bone[stray_pelvis] = 0
 
     return clean_multi, clean_bone, clean_sides
 

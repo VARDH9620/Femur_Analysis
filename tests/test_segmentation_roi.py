@@ -10,6 +10,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from src.roi import complete_femoral_head_mask, extract_side_rois_and_measurements
 from src.segmentation import (
+    clean_spurious_segmentation_islands,
     compute_side_segmentation_confidence,
     exclude_implanted_femora,
     extract_femur_side_masks,
@@ -182,3 +183,19 @@ def test_identify_and_exclude_implanted_femur_side():
     assert rois["Left"]["excluded_reason"] == "metallic_implant"
     assert rois["Right"]["present"] is True
     assert rois["symmetry"]["area"]["status"] == "Unilateral / N/A"
+
+
+def test_clean_spurious_segmentation_islands_removes_lower_soft_tissue_blobs():
+    _, multi = _synthetic_pelvis_with_masks(400, 500, include_left=True)
+    bone_mask = (multi > 0).astype(np.uint8) * 255
+    # Add two disconnected false-positive blobs in lower soft tissue (between thighs & lateral)
+    cv2.circle(multi, (250, 340), 12, 9, -1)
+    cv2.circle(multi, (20, 320), 10, 6, -1)
+    cv2.circle(bone_mask, (250, 340), 12, 255, -1)
+    cv2.circle(bone_mask, (20, 320), 10, 255, -1)
+
+    cleaned_multi, cleaned_bone = clean_spurious_segmentation_islands(multi, bone_mask)
+    assert cleaned_multi[340, 250] == 0
+    assert cleaned_multi[320, 20] == 0
+    assert cleaned_bone[340, 250] == 0
+    assert np.any(cleaned_multi == 4) and np.any(cleaned_multi == 3)
