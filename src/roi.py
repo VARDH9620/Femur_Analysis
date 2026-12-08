@@ -48,6 +48,34 @@ def _fill_holes(mask_u8: np.ndarray) -> np.ndarray:
     return filled
 
 
+def complete_femoral_head_mask(
+    crop_bin: np.ndarray,
+    acet_local: np.ndarray,
+    head_center: Tuple[int, int],
+    head_radius_px: float,
+) -> np.ndarray:
+    """
+    Reconstruct the superomedial articular femoral head cap inside the fitted
+    head circle when ``Acetabulum`` (class 1/2) overlaps the femoral head in the
+    hip socket, returning a smoothly closed binary femur mask.
+    """
+    if head_radius_px <= 5.0 or not np.any(acet_local > 0):
+        return crop_bin
+
+    circ_mask = np.zeros_like(crop_bin, dtype=np.uint8)
+    hx, hy = int(head_center[0]), int(head_center[1])
+    cv2.circle(circ_mask, (hx, hy), max(1, int(round(head_radius_px))), 1, -1)
+
+    head_cap = (acet_local > 0) & (circ_mask > 0) & (crop_bin == 0)
+    if not np.any(head_cap):
+        return crop_bin
+
+    repaired = (crop_bin | head_cap.astype(np.uint8)).astype(np.uint8)
+    k_close = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (11, 11))
+    repaired = cv2.morphologyEx(repaired, cv2.MORPH_CLOSE, k_close)
+    return _fill_holes((repaired > 0).astype(np.uint8))
+
+
 def _compute_accurate_morphometry(
     crop_bgr: np.ndarray,
     morph_mask: np.ndarray,
@@ -424,27 +452,6 @@ def extract_side_rois_and_measurements(
         acet_local = (multi_mask[y0:y1, x0:x1] == acet_id).astype(np.uint8)
         morph_bin = (crop_bin | acet_local).astype(np.uint8)
 
-        # Color anatomical overlay (Femur + GT + LT)
-        crop_overlay = crop_bgr.copy()
-        color_layer = np.zeros_like(crop_bgr)
-        for cid in class_ids:
-            idx = crop_multi == cid
-            if np.any(idx):
-                color_layer[idx] = COLOR_PALETTE.get(cid, base_color)
-        has_bone = crop_bin > 0
-        if np.any(has_bone):
-            crop_overlay[has_bone] = cv2.addWeighted(crop_bgr[has_bone], 0.60, color_layer[has_bone], 0.40, 0)
-
-        cnts, _ = cv2.findContours(crop_bin, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
-        cv2.drawContours(crop_overlay, cnts, -1, (0, 255, 0), 2)
-        femur_area_px = int(np.count_nonzero(crop_bin))
-        if cnts:
-            largest_cnt = max(cnts, key=cv2.contourArea)
-            perimeter_px = float(cv2.arcLength(largest_cnt, True))
-        else:
-            perimeter_px = 0.0
-        eq_diam_px = float(np.sqrt(4.0 * femur_area_px / np.pi)) if femur_area_px > 0 else 0.0
-
         morph = _compute_accurate_morphometry(
             crop_bgr,
             morph_bin,
@@ -459,6 +466,35 @@ def extract_side_rois_and_measurements(
         head_d_mm = float(morph["head_diameter_mm"])
         neck_w_px = float(morph["neck_width_px"])
         neck_w_mm = float(morph["neck_width_mm"])
+
+        # Complete superomedial femoral head inside acetabulum bounded by fitted head circle
+        display_bin = complete_femoral_head_mask(
+            crop_bin, acet_local, morph["head_center"], head_r_px
+        )
+
+        # Color anatomical overlay (Femur + completed head dome + GT + LT)
+        crop_overlay = crop_bgr.copy()
+        color_layer = np.zeros_like(crop_bgr)
+        for cid in class_ids:
+            idx = crop_multi == cid
+            if np.any(idx):
+                color_layer[idx] = COLOR_PALETTE.get(cid, base_color)
+        recovered_head = (display_bin > 0) & (crop_multi == 0)
+        if np.any(recovered_head):
+            color_layer[recovered_head] = COLOR_PALETTE.get(class_ids[0], base_color)
+        has_bone = display_bin > 0
+        if np.any(has_bone):
+            crop_overlay[has_bone] = cv2.addWeighted(crop_bgr[has_bone], 0.60, color_layer[has_bone], 0.40, 0)
+
+        cnts, _ = cv2.findContours(display_bin, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+        cv2.drawContours(crop_overlay, cnts, -1, (0, 255, 0), 2)
+        femur_area_px = int(np.count_nonzero(display_bin))
+        if cnts:
+            largest_cnt = max(cnts, key=cv2.contourArea)
+            perimeter_px = float(cv2.arcLength(largest_cnt, True))
+        else:
+            perimeter_px = 0.0
+        eq_diam_px = float(np.sqrt(4.0 * femur_area_px / np.pi)) if femur_area_px > 0 else 0.0
         femur_area_cm2 = femur_area_px * (eff_spacing / 10.0) ** 2
         perimeter_mm = perimeter_px * eff_spacing
         eq_diam_mm = eq_diam_px * eff_spacing

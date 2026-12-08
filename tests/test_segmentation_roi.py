@@ -8,7 +8,7 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from src.roi import extract_side_rois_and_measurements
+from src.roi import complete_femoral_head_mask, extract_side_rois_and_measurements
 from src.segmentation import (
     compute_side_segmentation_confidence,
     extract_femur_side_masks,
@@ -122,3 +122,19 @@ def test_roi_edge_cases_empty_and_border_touching():
     side_masks = extract_femur_side_masks(multi)
     assert np.count_nonzero(side_masks["Right"]) > 0
     assert np.count_nonzero(side_masks["Left"]) == 0
+
+
+def test_complete_femoral_head_mask_recovers_only_head_sphere():
+    crop_bin = np.zeros((200, 200), dtype=np.uint8)
+    acet = np.zeros((200, 200), dtype=np.uint8)
+    # Partial femoral head missing upper-right wedge + neck
+    cv2.circle(crop_bin, (100, 80), 35, 1, -1)
+    crop_bin[40:80, 100:145] = 0
+    # Acetabulum covers upper-right wedge AND extends further up-right outside the head sphere
+    cv2.circle(acet, (115, 65), 40, 1, -1)
+
+    completed = complete_femoral_head_mask(crop_bin, acet, head_center=(100, 80), head_radius_px=35.0)
+    # Missing wedge inside head circle (e.g. (115, 60)) is recovered
+    assert completed[60, 115] == 1
+    # Distant acetabular roof outside head circle (e.g. (145, 35)) is not merged
+    assert completed[35, 145] == 0
