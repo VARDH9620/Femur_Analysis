@@ -281,6 +281,125 @@ def extract_femur_side_masks(multi_mask: np.ndarray) -> Dict[str, np.ndarray]:
     return out
 
 
+def _map_implant_mask_to_shape(
+    artefact_report: Dict[str, Any],
+    target_shape: Tuple[int, int],
+) -> np.ndarray:
+    """
+    Map ``artefact_report['implant_mask']`` from cropped normalized frame back
+    to ``target_shape`` ``(h, w)``.
+    """
+    th, tw = int(target_shape[0]), int(target_shape[1])
+    imp_crop = artefact_report.get("implant_mask")
+    if imp_crop is None or not np.any(imp_crop > 0):
+        return np.zeros((th, tw), dtype=np.uint8)
+
+    geom = artefact_report.get("geometry") or {}
+    orig_shape = geom.get("orig_shape")
+    crop_box = artefact_report.get("crop_box")
+    if orig_shape is not None and crop_box is not None:
+        oh, ow = int(orig_shape[0]), int(orig_shape[1])
+        cx0, cy0, cx1, cy1 = [int(v) for v in crop_box]
+        full = np.zeros((oh, ow), dtype=np.uint8)
+        ch, cw = max(1, cy1 - cy0), max(1, cx1 - cx0)
+        imp_fit = imp_crop if imp_crop.shape[:2] == (ch, cw) else cv2.resize(
+            imp_crop, (cw, ch), interpolation=cv2.INTER_NEAREST
+        )
+        full[cy0:cy1, cx0:cx1] = imp_fit
+        if (oh, ow) == (th, tw):
+            return full
+        return cv2.resize(full, (tw, th), interpolation=cv2.INTER_NEAREST)
+
+    return cv2.resize(imp_crop, (tw, th), interpolation=cv2.INTER_NEAREST)
+
+
+def identify_implanted_femur_sides(
+    artefact_report: Dict[str, Any],
+    multi_mask: np.ndarray,
+    min_overlap_ratio: float = 0.025,
+    min_overlap_px: int = 150,
+) -> Tuple[List[str], np.ndarray]:
+    """
+    Determine which femur side(s) (``'Right'``, ``'Left'``) contain a detected
+    metallic implant by checking spatial overlap between the mapped implant mask
+    and each side's proximal femur region.
+    """
+    h, w = multi_mask.shape[:2]
+    if not artefact_report.get("implant_suspected"):
+        return [], np.zeros((h, w), dtype=np.uint8)
+
+    inf_imp = _map_implant_mask_to_shape(artefact_report, (h, w))
+    imp_bin = inf_imp > 0
+    if not np.any(imp_bin):
+        return [], inf_imp
+
+    k_dil = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (21, 21))
+    side_configs = [
+        ("Right", RIGHT_FEMUR_CLASSES + (2,), 0, int(w * 0.58), 0, int(w * 0.42)),
+        ("Left", LEFT_FEMUR_CLASSES + (1,), int(w * 0.42), w, int(w * 0.58), w),
+    ]
+    implanted: List[str] = []
+    for side, cids, hx0, hx1, lat_x0, lat_x1 in side_configs:
+        side_mask = np.isin(multi_mask, cids).astype(np.uint8)
+        side_mask[:, :hx0] = 0
+        side_mask[:, hx1:] = 0
+        side_dil = cv2.dilate(side_mask, k_dil) > 0
+        side_px = int(np.count_nonzero(side_dil))
+
+        if side_px >= int(h * w * 0.002):
+            ov_px = int(np.count_nonzero(imp_bin & side_dil))
+            if ov_px >= min_overlap_px and (ov_px / float(side_px)) >= min_overlap_ratio:
+                implanted.append(side)
+        else:
+            # Fallback if prosthesis prevented segmentation of that femur side
+            lat_imp = int(np.count_nonzero(imp_bin[int(h * 0.25):, lat_x0:lat_x1]))
+            if lat_imp >= max(min_overlap_px, int(h * w * 0.002)):
+                implanted.append(side)
+
+    return implanted, inf_imp
+
+
+def exclude_implanted_femora(
+    multi_mask: np.ndarray,
+    bone_mask: np.ndarray,
+    side_masks: Dict[str, np.ndarray],
+    implanted_sides: List[str],
+    implant_mask_inf: Optional[np.ndarray] = None,
+) -> Tuple[np.ndarray, np.ndarray, Dict[str, np.ndarray]]:
+    """
+    Eliminate femur segmentation masks for any side containing a metallic implant
+    while keeping contralateral native femur structures intact.
+    """
+    if not implanted_sides:
+        return multi_mask, bone_mask, side_masks
+
+    h, w = multi_mask.shape[:2]
+    clean_multi = multi_mask.copy()
+    clean_bone = bone_mask.copy()
+    clean_sides = {k: v.copy() for k, v in side_masks.items()}
+
+    configs = {
+        "Right": (RIGHT_FEMUR_CLASSES, 0, int(w * 0.58)),
+        "Left": (LEFT_FEMUR_CLASSES, int(w * 0.42), w),
+    }
+    for side in implanted_sides:
+        if side not in configs:
+            continue
+        cids, x0, x1 = configs[side]
+        hemi_slice = np.zeros((h, w), dtype=bool)
+        hemi_slice[:, x0:x1] = True
+        femur_region = np.isin(clean_multi, cids) & hemi_slice
+        clean_multi[femur_region] = 0
+        clean_bone[femur_region] = 0
+        if side in clean_sides:
+            clean_bone[clean_sides[side] > 0] = 0
+            clean_sides[side] = np.zeros((h, w), dtype=np.uint8)
+        if implant_mask_inf is not None and implant_mask_inf.shape[:2] == (h, w):
+            clean_bone[(implant_mask_inf > 0) & hemi_slice] = 0
+
+    return clean_multi, clean_bone, clean_sides
+
+
 def benchmark_segmentation_models(
     test_dir: Path,
     bin_model: Optional[torch.nn.Module],

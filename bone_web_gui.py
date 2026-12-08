@@ -283,6 +283,11 @@ with st.sidebar:
     st.markdown("#### 1. Preprocessing (Objective 1)")
     clahe_clip = st.slider("CLAHE Clip Limit", min_value=1.0, max_value=4.0, value=2.0, step=0.25)
     use_bilateral = st.checkbox("Edge-Preserving Bilateral Denoise", value=True)
+    auto_exclude_implants = st.checkbox(
+        "Auto-Eliminate Implanted Femur",
+        value=True,
+        help="Automatically excludes any femur side containing a metallic prosthesis from segmentation, ROI extraction, and morphometry.",
+    )
 
     st.markdown("#### 2. Segmentation & Tuning")
     confidence_th = st.slider("Cortical Sensitivity", min_value=0.20, max_value=0.80, value=0.45, step=0.05)
@@ -580,6 +585,7 @@ with st.spinner("Running Objective 1–3 pipeline in memory (Preprocessing → S
         use_bilateral=use_bilateral,
         symmetry_tolerance=(sym_tol_lo, sym_tol_hi),
         save_roi_dir=None,
+        auto_exclude_implants=auto_exclude_implants,
     )
 
 with timing_sidebar_slot.container():
@@ -696,7 +702,10 @@ for col, side, label in zip(
         st.markdown(f"#### 🦴 {label}")
         s_roi = rois.get(side, {})
         if not s_roi.get("present"):
-            st.info(f"{side} proximal femur not detected in field of view.")
+            if s_roi.get("excluded_reason") == "metallic_implant":
+                st.warning(f"{side} proximal femur automatically eliminated (metallic implant detected).")
+            else:
+                st.info(f"{side} proximal femur not detected in field of view.")
             continue
 
         t_comb, t_head, t_neck, t_troch = st.tabs(["Combined Crop", "Femoral Head", "Femoral Neck", "Trochanteric Region"])
@@ -745,10 +754,11 @@ for side in ("Right", "Left"):
             "Femoral Perimeter": f"{s_roi['femoral_perimeter_mm']:.1f} mm ({s_roi['femoral_perimeter_px']:.1f} px)",
         })
     else:
+        excl_imp = s_roi.get("excluded_reason") == "metallic_implant"
         meas_rows.append({
             "Side": f"Patient {side}",
             "Scale (mm/px)": "-",
-            "Head Diameter": "Not detected",
+            "Head Diameter": "Excluded (Metallic Implant)" if excl_imp else "Not detected",
             "Min Neck Width": "-",
             "Femoral Area": "-",
             "Femoral Perimeter": "-",
@@ -784,9 +794,15 @@ st.divider()
 st.subheader("8. Image Quality & Implant Warnings")
 q_info = artefact_rep["quality"]
 if artefact_rep["implant_suspected"]:
+    imp_sides = artefact_rep.get("implanted_sides") or []
+    imp_action = (
+        f" Auto-eliminated implanted femur side(s): **{', '.join(imp_sides)}** from segmentation, ROIs, and morphometry."
+        if imp_sides
+        else " Morphometry and bone measurements may be affected."
+    )
     st.warning(
         f"⚠️ **Suspected Metallic Implant Detected:** {artefact_rep['implant_area_pct']:.2f}% of bone area "
-        f"exceeds 99.8th percentile saturated intensity. Morphometry and bone measurements may be affected."
+        f"exceeds 99.8th percentile saturated intensity.{imp_action}"
     )
 for w_msg in q_info["warnings"]:
     st.warning(f"⚠️ **Image Quality Warning:** {w_msg}")

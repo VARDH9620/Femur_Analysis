@@ -11,7 +11,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from src.roi import complete_femoral_head_mask, extract_side_rois_and_measurements
 from src.segmentation import (
     compute_side_segmentation_confidence,
+    exclude_implanted_femora,
     extract_femur_side_masks,
+    identify_implanted_femur_sides,
     segment_baseline_threshold,
 )
 
@@ -138,3 +140,45 @@ def test_complete_femoral_head_mask_recovers_only_head_sphere():
     assert completed[60, 115] == 1
     # Distant acetabular roof outside head circle (e.g. (145, 35)) is not merged
     assert completed[35, 145] == 0
+
+
+def test_identify_and_exclude_implanted_femur_side():
+    from src.localisation import localise_proximal_femora
+
+    img, multi = _synthetic_pelvis_with_masks(400, 500, include_left=True)
+    bone_mask = (np.isin(multi, [3, 4, 5, 6, 11, 12])).astype(np.uint8) * 255
+    side_masks = extract_femur_side_masks(multi)
+
+    # Place a metallic implant mask inside Patient Left femur (image right: x=350..420, y=140..330)
+    imp_mask = np.zeros_like(img)
+    cv2.rectangle(imp_mask, (355, 145), (415, 320), 255, -1)
+    artefact_report = {
+        "implant_suspected": True,
+        "implant_mask": imp_mask,
+        "crop_box": (0, 0, 500, 400),
+        "geometry": {"orig_shape": (400, 500)},
+    }
+
+    implanted, inf_imp = identify_implanted_femur_sides(artefact_report, multi)
+    assert implanted == ["Left"]
+    assert np.any(inf_imp > 0)
+
+    clean_multi, clean_bone, clean_sides = exclude_implanted_femora(
+        multi, bone_mask, side_masks, implanted, implant_mask_inf=inf_imp
+    )
+    assert np.count_nonzero(clean_sides["Left"]) == 0
+    assert np.count_nonzero(clean_sides["Right"]) > 0
+    assert not np.any(np.isin(clean_multi, [3, 5, 11]))
+    assert np.any(np.isin(clean_multi, [4, 6, 12]))
+    assert np.count_nonzero(clean_bone[:, 290:]) == 0
+
+    loc = localise_proximal_femora(img, multi_mask=clean_multi, excluded_sides=implanted)
+    assert loc["Left"]["present"] is False
+    assert loc["Left"]["excluded_reason"] == "metallic_implant"
+    assert loc["Right"]["present"] is True
+
+    rois = extract_side_rois_and_measurements(img, clean_multi, excluded_sides=implanted)
+    assert rois["Left"]["present"] is False
+    assert rois["Left"]["excluded_reason"] == "metallic_implant"
+    assert rois["Right"]["present"] is True
+    assert rois["symmetry"]["area"]["status"] == "Unilateral / N/A"

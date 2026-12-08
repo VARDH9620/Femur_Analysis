@@ -28,7 +28,12 @@ from src.preprocessing import (
     strip_color_annotations,
 )
 from src.roi import extract_side_rois_and_measurements
-from src.segmentation import extract_femur_side_masks, segment_pelvis_with_confidence
+from src.segmentation import (
+    exclude_implanted_femora,
+    extract_femur_side_masks,
+    identify_implanted_femur_sides,
+    segment_pelvis_with_confidence,
+)
 
 
 SUPPORTED_EXTENSIONS = {".png", ".jpg", ".jpeg", ".bmp", ".tif", ".tiff", ".dcm"}
@@ -75,6 +80,7 @@ def run_full_case_analysis(
     symmetry_tolerance: Tuple[float, float] = (0.85, 1.15),
     save_roi_dir: Optional[Union[str, Path]] = None,
     photometric_interpretation: Optional[str] = None,
+    auto_exclude_implants: bool = True,
 ) -> Dict[str, Any]:
     """
     Run Objectives 1 -> 3 + AI QA on a single radiograph and record stage timings.
@@ -129,12 +135,36 @@ def run_full_case_analysis(
     bone_mask = seg["bone_mask"]
     side_masks = extract_femur_side_masks(multi_mask)
 
+    implanted_sides: List[str] = []
+    if auto_exclude_implants:
+        implanted_sides, inf_imp_mask = identify_implanted_femur_sides(
+            prep["artefact_report"], multi_mask
+        )
+        if implanted_sides:
+            multi_mask, bone_mask, side_masks = exclude_implanted_femora(
+                multi_mask, bone_mask, side_masks, implanted_sides, implant_mask_inf=inf_imp_mask
+            )
+            seg["multi_mask"] = multi_mask
+            seg["bone_mask"] = bone_mask
+            for imp_s in implanted_sides:
+                seg["confidence"][imp_s] = {
+                    "side": imp_s,
+                    "present": False,
+                    "pixel_count": 0,
+                    "mean_prob": 0.0,
+                    "low_conf_fraction": 1.0,
+                    "confidence": 0.0,
+                    "excluded_reason": "metallic_implant",
+                }
+    prep["artefact_report"]["implanted_sides"] = list(implanted_sides)
+
     # Stage 3: Objective 2 Side-Specific Localisation
     t2 = time.perf_counter()
     loc = localise_proximal_femora(
         img_gray=img_gray,
         multi_mask=multi_mask,
         artefact_report=prep["artefact_report"],
+        excluded_sides=implanted_sides,
     )
     timings_ms["localisation_ms"] = round((time.perf_counter() - t2) * 1000.0, 2)
 
@@ -147,6 +177,7 @@ def run_full_case_analysis(
         save_dir=save_roi_dir,
         case_id=case_id,
         symmetry_tolerance=symmetry_tolerance,
+        excluded_sides=implanted_sides,
     )
     timings_ms["roi_measurements_ms"] = round((time.perf_counter() - t3) * 1000.0, 2)
 
@@ -179,8 +210,14 @@ def run_full_case_analysis(
     all_warnings: List[str] = []
     all_warnings.extend(prep["artefact_report"]["quality"]["warnings"])
     if prep["artefact_report"]["implant_suspected"]:
+        imp_sides = prep["artefact_report"].get("implanted_sides") or []
+        imp_note = (
+            f" Auto-eliminated implanted femur side(s): {', '.join(imp_sides)}."
+            if imp_sides
+            else ""
+        )
         all_warnings.append(
-            f"Suspected metallic implant ({prep['artefact_report']['implant_area_pct']:.2f}% of bone area >99.8th pct saturated)."
+            f"Suspected metallic implant ({prep['artefact_report']['implant_area_pct']:.2f}% of bone area >99.8th pct saturated).{imp_note}"
         )
     all_warnings.extend(loc["warnings"])
     all_warnings.extend(rois["warnings"])
@@ -267,6 +304,7 @@ def build_case_csv_rows(
             "contrast_std": qual.get("contrast_std"),
             "implant_suspected": prep_rep.get("implant_suspected"),
             "implant_area_pct": prep_rep.get("implant_area_pct"),
+            "implant_excluded_sides": ",".join(prep_rep.get("implanted_sides") or []),
             "qa_status": qa.get("status"),
             "qa_passed_checks": f"{qa.get('passed_count', 0)}/{qa.get('total_checks', 5)}",
             "warnings": warnings_str,

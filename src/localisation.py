@@ -15,7 +15,7 @@ Combines:
 
 from __future__ import annotations
 
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 import cv2
 import numpy as np
@@ -318,21 +318,46 @@ def localise_proximal_femora(
     img_gray: np.ndarray,
     multi_mask: Optional[np.ndarray] = None,
     artefact_report: Optional[Dict[str, Any]] = None,
+    excluded_sides: Optional[Iterable[str]] = None,
 ) -> Dict[str, Any]:
     """
     Identify and separate Patient Left and Right proximal femora.
 
     Uses 19-class segmentation (classes 3/4, 5/6, 11/12) when ``multi_mask`` is
     provided, cross-checked against an independent classical intensity localiser.
-    Handles unilateral or missing detections gracefully.
+    Handles unilateral, missing, and implant-excluded detections gracefully.
     """
     h, w = img_gray.shape[:2]
     indep_res, indep_method = localise_independent(img_gray)
+    excluded_set = set(excluded_sides or [])
 
     warnings: List[str] = []
     sides: Dict[str, Dict[str, Any]] = {}
 
     for side in ("Right", "Left"):
+        if side in excluded_set:
+            sides[side] = {
+                "present": False,
+                "side": side,
+                "bbox": None,
+                "bbox_xywh": None,
+                "centroid": None,
+                "confidence": 0.0,
+                "method": "excluded_implant",
+                "excluded_reason": "metallic_implant",
+                "cross_check": {
+                    "independent_method": indep_method,
+                    "independent_present": False,
+                    "iou": None,
+                    "centroid_diff_px": None,
+                    "agreed": False,
+                },
+            }
+            warnings.append(
+                f"{side} proximal femur automatically excluded from localisation due to detected metallic implant."
+            )
+            continue
+
         seg_det = _extract_side_from_multimask(multi_mask, side) if multi_mask is not None else None
         ind_det = indep_res.get(side)
 
@@ -414,10 +439,11 @@ def localise_proximal_femora(
     unilateral = len(present_sides) == 1
     if unilateral:
         missing = "Left" if present_sides[0] == "Right" else "Right"
-        warnings.append(
-            f"Unilateral localisation: {missing} proximal femur was not detected; returning {present_sides[0]} side only."
-        )
-    elif len(present_sides) == 0:
+        if missing not in excluded_set:
+            warnings.append(
+                f"Unilateral localisation: {missing} proximal femur was not detected; returning {present_sides[0]} side only."
+            )
+    elif len(present_sides) == 0 and not excluded_set:
         warnings.append("No proximal femora detected on either side.")
 
     # Cross-check L/R border markers from Objective 1

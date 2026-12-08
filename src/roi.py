@@ -10,7 +10,7 @@ area and perimeter strictly on the proximal femur structures (Femur + GT + LT).
 """
 
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple, Union
+from typing import Any, Dict, Iterable, List, Optional, Tuple, Union
 
 import cv2
 import numpy as np
@@ -347,6 +347,7 @@ def extract_side_rois_and_measurements(
     save_dir: Optional[Union[str, Path]] = None,
     case_id: str = "case",
     symmetry_tolerance: Tuple[float, float] = (0.85, 1.15),
+    excluded_sides: Optional[Iterable[str]] = None,
 ) -> Dict[str, Any]:
     """
     Extract combined + 3 sub-ROIs (head, neck, trochanteric region) per side,
@@ -369,8 +370,20 @@ def extract_side_rois_and_measurements(
     sides_out: Dict[str, Dict[str, Any]] = {}
     warnings: List[str] = []
     raw_boxes_for_overlap: Dict[str, Tuple[int, int, int, int]] = {}
+    excluded_set = set(excluded_sides or [])
 
     for side, class_ids, acet_id, troch_ids, (min_xr, max_xr), base_color in side_configs:
+        if side in excluded_set:
+            msg = f"{side} proximal femur ROI and morphometry excluded due to metallic implant."
+            sides_out[side] = {
+                "present": False,
+                "side": side,
+                "excluded_reason": "metallic_implant",
+                "warnings": [msg],
+            }
+            warnings.append(msg)
+            continue
+
         hemi_mask = np.isin(multi_mask, class_ids).astype(np.uint8)
         hemi_mask[:, : int(w * min_xr)] = 0
         hemi_mask[:, int(w * max_xr) :] = 0
