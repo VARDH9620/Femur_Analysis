@@ -22,6 +22,23 @@ import torch
 
 sys.path.append(str(Path(__file__).resolve().parent))
 
+import importlib
+import src.config as _src_config
+
+if not hasattr(_src_config, "DATA_XRAY_EXCEL"):
+    for _mod_name in (
+        "src.config",
+        "src.quality",
+        "src.preprocessing",
+        "src.localisation",
+        "src.roi",
+        "src.segmentation",
+        "src.dataset_xray",
+        "src.pipeline_runner",
+    ):
+        if _mod_name in sys.modules:
+            importlib.reload(sys.modules[_mod_name])
+
 from src.classes import COLOR_PALETTE, NUM_CLASSES
 from src.config import (
     BINARY_CKPT,
